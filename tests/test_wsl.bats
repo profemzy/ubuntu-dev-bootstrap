@@ -95,6 +95,7 @@ load 'test_helper'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
+    make_stub systemctl 'exit 1'
 
     run env WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
         ./install-shell-tools.sh --wsl
@@ -265,12 +266,13 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
     [ ! -f "$HOME/.config/environment.d/zed.conf" ]
 }
 
-@test "wsl: install-shell-tools.sh --wsl installs xdg-open helper and is idempotent" {
+@test "wsl: install-shell-tools.sh --wsl installs xdg-open and chrome devtools sync helpers idempotently" {
     setup_isolated_env
     make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
+    make_stub systemctl 'exit 1'
 
     clean_path="$TEST_BIN:/usr/bin:/bin"
     if [ -x /usr/bin/xdg-open ] || [ -x /bin/xdg-open ]; then
@@ -281,15 +283,19 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
         ./install-shell-tools.sh --wsl
     [ "$status" -eq 0 ]
     [ -x "$HOME/.local/bin/xdg-open" ]
+    [ -x "$HOME/.local/bin/wsl-sync-chrome-devtools" ]
+    [ -f "$HOME/.config/systemd/user/wsl-chrome-devtools-sync.service" ]
     [[ "$output" =~ "WSL xdg-open helper installed" ]]
+    [[ "$output" =~ "wsl-sync-chrome-devtools installed" ]]
 
     run env PATH="$clean_path" WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
         ./install-shell-tools.sh --wsl
     [ "$status" -eq 0 ]
     [[ "$output" =~ "xdg-open is already available" ]]
+    [[ "$output" =~ "wsl-sync-chrome-devtools is already installed" ]]
 }
 
-@test "wsl: install-shell-tools.sh --no-wsl does not install xdg-open helper" {
+@test "wsl: install-shell-tools.sh --no-wsl does not install xdg-open or chrome devtools sync helpers" {
     setup_isolated_env
     make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
@@ -302,6 +308,8 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
         ./install-shell-tools.sh --no-wsl
     [ "$status" -eq 0 ]
     [ ! -f "$HOME/.local/bin/xdg-open" ]
+    [ ! -f "$HOME/.local/bin/wsl-sync-chrome-devtools" ]
+    [ ! -f "$HOME/.config/systemd/user/wsl-chrome-devtools-sync.service" ]
 }
 
 @test "wsl: generated xdg-open helper forwards OAuth URL safely via WSLENV to powershell.exe" {
@@ -310,6 +318,7 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
+    make_stub systemctl 'exit 1'
     make_stub powershell.exe 'printf "TARGET=%s\nWSLENV=%s\n" "${WSL_OPEN_TARGET:-}" "${WSLENV:-}"'
 
     clean_path="$TEST_BIN:/usr/bin:/bin"
@@ -330,7 +339,56 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
     assert_call_logged 'Start-Process -FilePath $env:WSL_OPEN_TARGET'
 }
 
-@test "wsl: install-all.sh --wsl requires xdg-open in shelltools idempotence check" {
+@test "wsl: wsl-sync-chrome-devtools copies regular file, replaces symlinks, and cleans stale target" {
+    setup_isolated_env
+    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub starship 'echo "starship 1.0.0"'
+    make_stub zoxide 'echo "zoxide 0.9.0"'
+    make_stub fzf 'exit 0'
+    make_stub systemctl 'exit 0'
+
+    clean_path="$TEST_BIN:/usr/bin:/bin"
+    if [ -x /usr/bin/xdg-open ] || [ -x /bin/xdg-open ]; then
+        skip "system xdg-open present in /usr/bin or /bin"
+    fi
+
+    run env PATH="$clean_path" WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
+        ./install-shell-tools.sh --wsl
+    [ "$status" -eq 0 ]
+    assert_call_logged "systemctl --user enable --now wsl-chrome-devtools-sync.service"
+
+    fake_src="$TEST_TMPDIR/win-DevToolsActivePort"
+    fake_dst_dir="$TEST_TMPDIR/chrome-dst"
+    mkdir -p "$fake_dst_dir"
+    printf '9222\r\n/devtools/browser/test-guid-1' > "$fake_src"
+
+    # Pre-create a symlink to prove O_NOFOLLOW recovery replaces it with a regular file
+    ln -s "$fake_src" "$fake_dst_dir/DevToolsActivePort"
+
+    run env WSL_CHROME_DEVTOOLS_SRC="$fake_src" WSL_CHROME_DEVTOOLS_DST_DIR="$fake_dst_dir" \
+        "$HOME/.local/bin/wsl-sync-chrome-devtools"
+    [ "$status" -eq 0 ]
+    [ -f "$fake_dst_dir/DevToolsActivePort" ]
+    [ ! -L "$fake_dst_dir/DevToolsActivePort" ]
+    [[ "$output" =~ "Synced" ]]
+    ! grep -q $'\r' "$fake_dst_dir/DevToolsActivePort"
+    grep -q '/devtools/browser/test-guid-1' "$fake_dst_dir/DevToolsActivePort"
+
+    # Second run with unchanged source is a silent no-op
+    run env WSL_CHROME_DEVTOOLS_SRC="$fake_src" WSL_CHROME_DEVTOOLS_DST_DIR="$fake_dst_dir" \
+        "$HOME/.local/bin/wsl-sync-chrome-devtools"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+
+    # Removing source removes stale Linux target
+    rm -f "$fake_src"
+    run env WSL_CHROME_DEVTOOLS_SRC="$fake_src" WSL_CHROME_DEVTOOLS_DST_DIR="$fake_dst_dir" \
+        "$HOME/.local/bin/wsl-sync-chrome-devtools"
+    [ "$status" -eq 0 ]
+    [ ! -e "$fake_dst_dir/DevToolsActivePort" ]
+}
+
+@test "wsl: install-all.sh --wsl requires xdg-open and wsl-sync-chrome-devtools in shelltools idempotence check" {
     setup_isolated_env
     make_stub git 'exit 0'
     make_stub apt 'exit 0'
@@ -350,6 +408,12 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
     [[ "$output" =~ "./install-shell-tools.sh --wsl" ]]
 
     make_stub xdg-open 'exit 0'
+    run env PATH="$clean_path" WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
+        ./install-all.sh --profile minimal --wsl --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "./install-shell-tools.sh --wsl" ]]
+
+    make_stub wsl-sync-chrome-devtools 'exit 0'
     run env PATH="$clean_path" WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
         ./install-all.sh --profile minimal --wsl --dry-run
     [ "$status" -eq 0 ]

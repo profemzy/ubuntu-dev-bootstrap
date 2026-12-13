@@ -495,7 +495,7 @@ main() {
 
     local shelltools_check="command_exists starship && command_exists zoxide && command_exists fzf && fzf --zsh &>/dev/null && font_installed"
     if [ "$WSL_MODE" = true ]; then
-        shelltools_check="$shelltools_check && command_exists xdg-open"
+        shelltools_check="$shelltools_check && command_exists xdg-open && command_exists wsl-sync-chrome-devtools"
     fi
 
     run_if_needed "install-shell-tools.sh" "$shelltools_check" "2/21" "Shell tools (starship, zoxide, fzf, fonts)" "shelltools"
