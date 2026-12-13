@@ -27,6 +27,12 @@ cleanup() {
 
 trap cleanup EXIT
 
+# Skip if Ruby is already installed
+if command -v ruby &>/dev/null; then
+    log_success "Ruby is already installed ($(ruby --version 2>/dev/null || echo 'unknown'))"
+    exit 0
+fi
+
 # Check if mise is installed
 if ! command -v mise &>/dev/null; then
     # Try the local bin path
@@ -51,13 +57,13 @@ if ! sudo apt install -y build-essential libssl-dev libreadline-dev zlib1g-dev l
 fi
 
 # Install Ruby version from mise config, if present.
-if [ -f ~/.tool-versions ] && grep -q "ruby" ~/.tool-versions; then
+if [ -f "$HOME/.tool-versions" ] && grep -Eq '^[[:space:]]*ruby([[:space:]]|$)' "$HOME/.tool-versions"; then
     log_info "Installing Ruby from .tool-versions..."
     if ! mise install ruby; then
         log_error "Failed to install Ruby from .tool-versions"
         exit 1
     fi
-elif [ -f mise.toml ] && grep -q "ruby" mise.toml; then
+elif [ -f mise.toml ] && grep -Eq '^[[:space:]]*ruby[[:space:]]*=' mise.toml; then
     log_info "Installing Ruby from mise.toml..."
     if ! mise install ruby; then
         log_error "Failed to install Ruby from mise.toml"
@@ -65,11 +71,11 @@ elif [ -f mise.toml ] && grep -q "ruby" mise.toml; then
     fi
 else
     log_info "Installing Ruby v${RUBY_VERSION}..."
-    if ! mise install ruby@${RUBY_VERSION}; then
+    if ! mise install "ruby@${RUBY_VERSION}"; then
         log_error "Failed to install Ruby v${RUBY_VERSION}"
         exit 1
     fi
-    if ! mise use -g ruby@${RUBY_VERSION}; then
+    if ! mise use -g "ruby@${RUBY_VERSION}"; then
         log_error "Failed to set Ruby v${RUBY_VERSION} as global default"
         exit 1
     fi

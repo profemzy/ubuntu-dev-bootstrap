@@ -30,6 +30,15 @@ if command -v go &>/dev/null; then
     exit 0
 fi
 
+case "$(uname -m)" in
+    x86_64|amd64) GO_ARCH="amd64" ;;
+    aarch64|arm64) GO_ARCH="arm64" ;;
+    *)
+        log_error "Unsupported architecture for Go binary: $(uname -m)"
+        exit 1
+        ;;
+esac
+
 # Fetch the latest stable Go version from the official API
 log_info "Fetching latest Go version..."
 GO_VERSION=$(curl -fsSL "https://go.dev/VERSION?m=text" | head -1)
@@ -41,11 +50,13 @@ fi
 
 log_info "Latest Go version: ${GO_VERSION}"
 
-GO_TAR="${GO_VERSION}.linux-amd64.tar.gz"
+GO_TAR="${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+GO_TMP="/tmp/${GO_TAR}"
 DOWNLOAD_URL="https://go.dev/dl/${GO_TAR}"
 
 log_info "Downloading ${GO_TAR}..."
-if ! curl -fsSL -o "/tmp/${GO_TAR}" "$DOWNLOAD_URL"; then
+if ! curl -fsSL -o "$GO_TMP" "$DOWNLOAD_URL"; then
+    rm -f "$GO_TMP"
     log_error "Failed to download Go"
     exit 1
 fi
@@ -54,12 +65,13 @@ log_info "Installing Go to /usr/local/go..."
 # Remove any existing Go installation
 sudo rm -rf /usr/local/go
 
-if ! sudo tar -C /usr/local -xzf "/tmp/${GO_TAR}"; then
+if ! sudo tar -C /usr/local -xzf "$GO_TMP"; then
+    rm -f "$GO_TMP"
     log_error "Failed to extract Go"
     exit 1
 fi
 
-rm -f "/tmp/${GO_TAR}"
+rm -f "$GO_TMP"
 
 # Add to PATH if not already there
 if ! grep -q '/usr/local/go/bin' ~/.profile 2>/dev/null; then

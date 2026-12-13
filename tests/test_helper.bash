@@ -49,6 +49,36 @@ assert_call_logged() {
     grep -F "$expected" "$TEST_LOG" >/dev/null
 }
 
+strip_ansi() {
+    sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g'
+}
+
+# Assert that a component step in install-all.sh output is excluded by profile
+assert_component_excluded() {
+    local raw_output="$1"
+    local step_label="$2"
+    local profile="$3"
+    local clean
+    clean="$(printf '%s\n' "$raw_output" | strip_ansi)"
+    printf '%s\n' "$clean" | awk -v label="${step_label}..." -v msg="[WARN] Not included in '${profile}' profile" '
+        index($0, label) { found=1; getline; if (index($0, msg)) { ok=1; exit 0 } else { exit 1 } }
+        END { exit (found && ok) ? 0 : 1 }
+    '
+}
+
+# Assert that a component step in install-all.sh output is included in profile
+assert_component_included() {
+    local raw_output="$1"
+    local step_label="$2"
+    local profile="$3"
+    local clean
+    clean="$(printf '%s\n' "$raw_output" | strip_ansi)"
+    printf '%s\n' "$clean" | awk -v label="${step_label}..." -v msg="[WARN] Not included in '${profile}' profile" '
+        index($0, label) { found=1; getline; if (index($0, msg)) { exit 1 } else { ok=1; exit 0 } }
+        END { exit (found && ok) ? 0 : 1 }
+    '
+}
+
 # Helper to check if command exists
 command_exists() {
     command -v "$1" &>/dev/null

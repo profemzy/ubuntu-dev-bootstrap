@@ -10,6 +10,7 @@ This repository contains automated setup scripts to configure an Ubuntu system w
 - Ubuntu 24.04 LTS (Noble Numbat)
 - Ubuntu 26.04 LTS and future versions
 - Pop!_OS 24.04+ (Ubuntu derivative)
+- WSL2 (Ubuntu on Windows) — optional WSL mode (auto-detected or selected interactively)
 
 ## Quick Start
 
@@ -39,9 +40,9 @@ Built-in profiles for different developer needs:
 
 | Profile | Description | Components |
 |---------|-------------|------------|
-| `minimal` | Base layer | zsh, shelltools (starship, zoxide, fzf, fonts), mise, stow |
-| `frontend` | Web development | minimal + Node.js, tmux, Lazygit, LazyVim, dotfiles |
-| `devops` | Infrastructure | minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud CLIs, k9s, argocd, flux |
+| `minimal` | Base layer | zsh, shelltools (starship, zoxide, fzf, fonts), mise, stow, dotfiles, default shell |
+| `frontend` | Web development | minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, Antigravity CLI (`agy`) |
+| `devops` | Infrastructure | minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs (`gh`, `glab`), k9s, argocd, flux, Claude Code, `agy` |
 | `full` | Complete toolkit | frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config |
 
 **Default profile:** `full`
@@ -87,6 +88,9 @@ Built-in profiles for different developer needs:
 OPTIONS:
     -p, --profile PROFILE     Installation profile (minimal, frontend, devops, full)
     -d, --dotfiles URL        Custom dotfiles repository URL (HTTPS)
+    -s, --skip COMP           Skip component(s). Can be used multiple times or comma-separated
+    --wsl                     Enable WSL-specific setup (auto-detected on WSL)
+    --no-wsl                  Disable WSL-specific setup even if running in WSL
     -n, --non-interactive     Skip all prompts, use defaults
     --dry-run                 Preview what would be installed
     -v, --verbose             Show detailed output
@@ -101,6 +105,8 @@ OPTIONS:
 OPTIONS:
     -p, --profile PROFILE     Installation profile (minimal, frontend, devops, full)
     -d, --dotfiles-url URL    Custom dotfiles repository URL (HTTPS)
+    --wsl                     Enable WSL-specific setup (auto-detected on WSL)
+    --no-wsl                  Disable WSL-specific setup even if running in WSL
     -n, --non-interactive     Skip all prompts, use defaults
     -s, --skip COMP           Skip component(s). Can be used multiple times
     --dry-run                 Preview what would be installed
@@ -125,6 +131,8 @@ AVAILABLE COMPONENTS (for --skip):
     devops      DevOps tools (kubectl, helm, terraform, cloud CLIs, etc.)
     lazygit     Lazygit (terminal UI for Git)
     lazydocker  Lazydocker (terminal UI for Docker)
+    claude      Claude Code CLI
+    agy         Google Antigravity CLI
     zed         Configure Zed to allow emulated GPUs
     shell       Set Zsh as default shell
 ```
@@ -156,7 +164,7 @@ AVAILABLE COMPONENTS (for --skip):
 ### DevOps Tools
 
 **Kubernetes:**
-- **kubectl** - Kubernetes CLI (latest stable from v1/stable channel)
+- **kubectl** - Kubernetes CLI (latest stable minor release from `pkgs.k8s.io`)
 - **kubectx** - Context switcher
 - **kubens** - Namespace switcher
 - **helm** - Package manager
@@ -171,11 +179,16 @@ AVAILABLE COMPONENTS (for --skip):
 - **terraform** - Infrastructure as Code
 - **ansible** - Configuration management
 
-**Cloud CLIs:**
+**Cloud & Git CLIs:**
 - **aws-cli** (v2) - Amazon Web Services
 - **gcloud** - Google Cloud Platform
 - **azure-cli** - Microsoft Azure
 - **gh** - GitHub CLI
+- **glab** - GitLab CLI
+
+**AI Coding CLIs:**
+- **Claude Code** (`claude`) - Anthropic terminal coding agent
+- **Antigravity CLI** (`agy`) - Google Antigravity terminal agent
 
 **Utilities:**
 - **yq** - YAML/XML/TOML processor
@@ -228,6 +241,19 @@ gh auth login
 gh repo list  # Verify access
 ```
 
+### GitLab CLI
+```bash
+glab auth login --hostname gitlab.com
+# Authenticate with GitLab.com (or pass your self-managed GitLab hostname; use --device on headless machines)
+glab repo list  # Verify access
+```
+
+### Claude Code & Antigravity CLI
+```bash
+claude   # Launch Claude Code and sign in
+agy      # Launch Antigravity CLI and sign in
+```
+
 ### Kubernetes
 ```bash
 kubectl config view              # View current config
@@ -249,7 +275,32 @@ flux check --pre                # Check prerequisites
 flux bootstrap github           # Bootstrap on cluster
 ```
 
-**Important:** Log out and log back in for shell and Docker group changes to take effect.
+**Important:** Log out and log back in for shell and Docker group changes to take effect (or restart WSL via `wsl --shutdown` in Windows PowerShell).
+
+## WSL2 (Ubuntu on Windows)
+
+WSL support is optional and works via auto-detection, interactive prompt, or explicit flags:
+
+- **Auto-detection:** When running inside WSL (`$WSL_DISTRO_NAME`, `$WSL_INTEROP`, or `/proc/version`), `install.sh` and `install-all.sh` detect WSL automatically. In interactive mode they ask whether to enable WSL-specific setup (default: Yes); in `--non-interactive` or `--dry-run` mode it is enabled automatically.
+- **Explicit override:** Pass `--wsl` to enable WSL mode explicitly, or `--no-wsl` to disable it even inside WSL.
+
+```bash
+# Auto-detected / interactive prompt
+./install.sh
+
+# Non-interactive with WSL mode explicitly enabled
+./install-all.sh --profile full --wsl --non-interactive
+
+# Opt out of WSL mode
+./install-all.sh --profile full --no-wsl
+```
+
+**What WSL mode adapts:**
+- Skips the Linux desktop Zed GPU config (`configure-zed.sh`) automatically.
+- Installs `fontconfig` and `xz-utils` if missing on minimal WSL Ubuntu images before installing Nerd Fonts, and reminds you to install `JetBrainsMono Nerd Font` on Windows (`winget install DEVCOM.JetBrainsMonoNerdFont`) for Windows Terminal.
+- Installs a WSL `xdg-open` wrapper in `~/.local/bin/xdg-open` (when `xdg-open` is not already installed) that opens URLs and files in Windows via `wslview`, PowerShell `Start-Process`, or `explorer.exe` so browser-based CLI logins (`glab`, `gh`, `az`, etc.) work automatically.
+- Recognizes Docker Desktop WSL2 integration if already available, and falls back from `systemctl` to `service docker start` when systemd is not enabled in `/etc/wsl.conf`.
+- Prints WSL-specific next steps (`wsl --shutdown` to apply default shell and `docker` group changes).
 
 ## Version Management with mise
 
@@ -307,6 +358,8 @@ Install components separately:
 ./install-lazygit.sh          # Lazygit terminal UI for Git
 ./install-lazydocker.sh       # Lazydocker terminal UI for Docker
 ./install-lazyvim.sh          # LazyVim (Neovim + config)
+./install-claude-code.sh      # Claude Code CLI
+./install-agy.sh              # Google Antigravity CLI (agy)
 ./set-shell.sh                # Set Zsh as default
 ```
 
@@ -380,12 +433,16 @@ ubuntu-dev-bootstrap/
 ├── install-lazygit.sh      # Lazygit terminal UI for Git
 ├── install-lazydocker.sh   # Lazydocker terminal UI for Docker
 ├── install-lazyvim.sh      # LazyVim Neovim distribution
+├── install-claude-code.sh  # Claude Code CLI
+├── install-agy.sh          # Google Antigravity CLI (agy)
 ├── set-shell.sh            # Set default shell
 ├── tests/                  # Test suite
+│   ├── test_helper.bash
 │   ├── test_bootstrap.bats
 │   ├── test_profiles.bats
 │   ├── test_dotfiles.bats
-│   └── test_idempotence.bats
+│   ├── test_idempotence.bats
+│   └── test_wsl.bats
 ├── README.md
 ├── CHANGELOG.md
 └── LICENSE
@@ -398,7 +455,7 @@ All tools install latest stable versions:
 | Tool | Source | Version |
 |------|--------|---------|
 | tmux | apt | Latest stable |
-| kubectl | k8s v1/stable channel | Latest stable |
+| kubectl | pkgs.k8s.io (auto-detected minor) | Latest stable |
 | Node.js | mise | 25.x.x (prefix-pinned) |
 | Ruby | mise | 3.4.x (prefix-pinned) |
 | Docker CE | Official repo | Latest stable |
@@ -411,6 +468,9 @@ All tools install latest stable versions:
 | LazyVim | GitHub releases | Latest Neovim + LazyVim starter |
 | Lazygit | GitHub releases | Latest |
 | Lazydocker | GitHub releases | Latest |
+| glab | GitLab releases | Latest `.deb` |
+| Claude Code | claude.ai | Latest native installer |
+| Antigravity CLI (`agy`) | antigravity.google | Latest native installer |
 
 ## Installation Sources
 

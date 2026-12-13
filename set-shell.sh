@@ -45,9 +45,11 @@ if ! command -v zsh &>/dev/null; then
     exit 1
 fi
 
-# Get the path to zsh
-ZSH_PATH=$(which zsh)
-CURRENT_SHELL=$(echo "$SHELL")
+# Get the path to zsh and configured login shell from account database
+TARGET_USER="${USER:-$(id -un)}"
+ZSH_PATH="$(command -v zsh)"
+CURRENT_SHELL="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7)"
+CURRENT_SHELL="${CURRENT_SHELL:-${SHELL:-}}"
 
 log_info "Current shell: $CURRENT_SHELL"
 log_info "Target shell: $ZSH_PATH"
@@ -59,8 +61,16 @@ if [ "$CURRENT_SHELL" = "$ZSH_PATH" ]; then
     exit 0
 fi
 
+if command -v realpath &>/dev/null && [ -n "$CURRENT_SHELL" ]; then
+    if [ "$(realpath "$CURRENT_SHELL" 2>/dev/null || true)" = "$(realpath "$ZSH_PATH" 2>/dev/null || true)" ]; then
+        log_success "Zsh is already your default shell ($CURRENT_SHELL)"
+        SUCCESS=true
+        exit 0
+    fi
+fi
+
 # Add zsh to /etc/shells if not already there
-if ! grep -q "^$ZSH_PATH$" /etc/shells 2>/dev/null; then
+if ! grep -Fxq "$ZSH_PATH" /etc/shells 2>/dev/null; then
     log_info "Adding zsh to /etc/shells..."
     if echo "$ZSH_PATH" | sudo tee -a /etc/shells >/dev/null; then
         log_success "Added zsh to /etc/shells"
@@ -72,15 +82,49 @@ else
     log_success "zsh is already in /etc/shells"
 fi
 
+# Check if a controlling terminal can actually be opened
+tty_available() {
+    { : </dev/tty; } 2>/dev/null
+}
+
+# Print manual instructions when interactive chsh is not possible
+print_manual_instructions() {
+    echo ""
+    log_info "Please run the following command manually:"
+    echo ""
+    echo -e "${YELLOW}    chsh -s $ZSH_PATH${NC}"
+    echo ""
+    log_warning "Enter your password when prompted."
+    log_warning "After running the command, log out and log back in."
+    echo ""
+    SUCCESS=true
+    log_info "Shell change instructions provided. Please run manually."
+}
+
 # Interactive mode
 if [ "$INTERACTIVE" = true ]; then
+    if [ ! -t 0 ] && ! tty_available; then
+        log_warning "No interactive terminal available for chsh."
+        print_manual_instructions
+        exit 0
+    fi
+
     echo ""
     log_info "To change your default shell to zsh, you need to enter your password."
     log_warning "This will prompt for your password..."
     echo ""
 
-    # Run chsh interactively so it can prompt for password
-    if chsh -s "$ZSH_PATH"; then
+    # Run chsh interactively so it can prompt for password (handle piped stdin via /dev/tty)
+    chsh_ok=false
+    if [ -t 0 ]; then
+        if chsh -s "$ZSH_PATH"; then
+            chsh_ok=true
+        fi
+    elif chsh -s "$ZSH_PATH" < /dev/tty; then
+        chsh_ok=true
+    fi
+
+    if [ "$chsh_ok" = true ]; then
         SUCCESS=true
         log_success "Default shell changed to zsh"
         echo ""
@@ -91,8 +135,8 @@ if [ "$INTERACTIVE" = true ]; then
         echo ""
 
         # Verify the change was applied
-        if grep "^$USER:" /etc/passwd | cut -d: -f7 | grep -q "zsh"; then
-            log_success "Shell change confirmed in /etc/passwd"
+        if getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7 | grep -q "zsh"; then
+            log_success "Shell change confirmed in account database"
         else
             log_warning "Shell change may not have taken effect. Please verify manually."
         fi
@@ -100,24 +144,12 @@ if [ "$INTERACTIVE" = true ]; then
         log_error "Failed to change shell with chsh"
         echo ""
         log_warning "Alternative: You can try running with sudo:"
-        echo -e "${YELLOW}    sudo chsh -s $ZSH_PATH $USER${NC}"
+        echo -e "${YELLOW}    sudo chsh -s $ZSH_PATH $TARGET_USER${NC}"
         echo ""
         exit 1
     fi
 else
     # Non-interactive mode - just show instructions
     log_warning "Cannot change shell in non-interactive mode."
-    echo ""
-    log_info "Please run the following command manually:"
-    echo ""
-    echo -e "${YELLOW}    chsh -s $ZSH_PATH${NC}"
-    echo ""
-    log_warning "Enter your password when prompted."
-    log_warning "After running the command, log out and log back in."
-    echo ""
-
-    # Don't exit with error code in non-interactive mode
-    # This allows install-all.sh to continue
-    SUCCESS=true
-    log_info "Shell change instructions provided. Please run manually."
+    print_manual_instructions
 fi

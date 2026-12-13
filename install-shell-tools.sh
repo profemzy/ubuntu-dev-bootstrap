@@ -34,6 +34,36 @@ cleanup() {
 
 trap cleanup EXIT
 
+is_wsl_env() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] || grep -qiE 'microsoft|wsl' "${WSL_PROC_VERSION_FILE:-/proc/version}" 2>/dev/null
+}
+
+WSL_MODE=false
+WSL_SET=false
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --wsl)
+            WSL_MODE=true
+            WSL_SET=true
+            shift
+            ;;
+        --no-wsl)
+            WSL_MODE=false
+            WSL_SET=true
+            shift
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$WSL_SET" = false ] && is_wsl_env; then
+    WSL_MODE=true
+fi
+
 echo "Installing shell tools..."
 echo ""
 
@@ -43,7 +73,15 @@ command_exists() {
 }
 
 font_installed() {
-    grep -Eiq 'JetBrainsMono.*Nerd|Nerd.*JetBrainsMono' < <(fc-list)
+    command_exists fc-list && grep -Eiq 'JetBrainsMono.*Nerd|Nerd.*JetBrainsMono' < <(fc-list 2>/dev/null)
+}
+
+detect_fzf_arch() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo "amd64" ;;
+        aarch64|arm64) echo "arm64" ;;
+        *) echo "" ;;
+    esac
 }
 
 # ============================================================================
@@ -53,18 +91,30 @@ echo "[1/4] JetBrainsMono Nerd Font"
 if font_installed; then
     log_success "JetBrainsMono Nerd Font is already installed"
 else
+    if [ "$WSL_MODE" = true ]; then
+        missing_pkgs=()
+        command_exists fc-list || missing_pkgs+=("fontconfig")
+        command_exists xz || missing_pkgs+=("xz-utils")
+        if [ ${#missing_pkgs[@]} -gt 0 ]; then
+            log_info "Installing WSL font prerequisites: ${missing_pkgs[*]}..."
+            sudo apt update && sudo apt install -y "${missing_pkgs[@]}" || log_warning "Could not install ${missing_pkgs[*]}"
+        fi
+    fi
     log_info "Installing JetBrainsMono Nerd Font..."
     FONT_DIR="$HOME/.local/share/fonts"
     mkdir -p "$FONT_DIR"
+    FONT_TMP="$(mktemp /tmp/JetBrainsMono-XXXXXX.tar.xz)"
 
-    if curl -fsSL -o "/tmp/JetBrainsMono.tar.xz" "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.tar.xz"; then
-        tar -xf "/tmp/JetBrainsMono.tar.xz" -C "$FONT_DIR"
-        rm -f "/tmp/JetBrainsMono.tar.xz"
-        fc-cache -f
+    if curl -fsSL -o "$FONT_TMP" "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.tar.xz" && tar -xf "$FONT_TMP" -C "$FONT_DIR"; then
+        rm -f "$FONT_TMP"
+        if command_exists fc-cache; then
+            fc-cache -f
+        fi
         log_success "JetBrainsMono Nerd Font installed successfully"
         log_warning "Remember to set your terminal font to 'JetBrainsMono Nerd Font'"
     else
-        log_error "Failed to download JetBrainsMono Nerd Font"
+        rm -f "$FONT_TMP"
+        log_error "Failed to install JetBrainsMono Nerd Font"
         FAILED_PACKAGES+=("JetBrainsMono Nerd Font")
     fi
 fi
@@ -131,22 +181,99 @@ else
         sudo apt remove -y fzf 2>/dev/null || true
     fi
     log_info "Installing fzf from GitHub (latest version)..."
-    FZF_VERSION=$(curl -fsSL https://api.github.com/repos/junegunn/fzf/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
-    if [ -n "$FZF_VERSION" ]; then
-        FZF_TAR="fzf-${FZF_VERSION#v}-linux_amd64.tar.gz"
-        if curl -fsSL -o "/tmp/${FZF_TAR}" "https://github.com/junegunn/fzf/releases/download/${FZF_VERSION}/${FZF_TAR}"; then
-            tar -xzf "/tmp/${FZF_TAR}" -C /tmp
-            sudo mv /tmp/fzf /usr/local/bin/fzf
-            sudo chmod +x /usr/local/bin/fzf
-            rm -f "/tmp/${FZF_TAR}"
+    FZF_ARCH="$(detect_fzf_arch)"
+    FZF_VERSION="$(curl -fsSL https://api.github.com/repos/junegunn/fzf/releases/latest 2>/dev/null | grep '"tag_name"' | cut -d'"' -f4 || true)"
+    if [ -z "$FZF_ARCH" ]; then
+        log_error "Unsupported architecture for fzf binary: $(uname -m)"
+        FAILED_PACKAGES+=("fzf")
+    elif [ -n "$FZF_VERSION" ]; then
+        FZF_TMP_DIR="$(mktemp -d /tmp/fzf-XXXXXX)"
+        FZF_TAR="fzf-${FZF_VERSION#v}-linux_${FZF_ARCH}.tar.gz"
+        if curl -fsSL -o "${FZF_TMP_DIR}/${FZF_TAR}" "https://github.com/junegunn/fzf/releases/download/${FZF_VERSION}/${FZF_TAR}" \
+            && tar -xzf "${FZF_TMP_DIR}/${FZF_TAR}" -C "$FZF_TMP_DIR" \
+            && sudo install -m 0755 "${FZF_TMP_DIR}/fzf" /usr/local/bin/fzf; then
             log_success "fzf ${FZF_VERSION} installed successfully"
         else
-            log_error "Failed to download fzf"
+            log_error "Failed to install fzf"
             FAILED_PACKAGES+=("fzf")
         fi
+        rm -rf "$FZF_TMP_DIR"
     else
         log_error "Failed to get fzf version"
         FAILED_PACKAGES+=("fzf")
+    fi
+fi
+
+# ============================================================================
+# WSL browser opener (xdg-open) - enables browser OAuth for CLI tools on WSL
+# ============================================================================
+if [ "$WSL_MODE" = true ]; then
+    echo ""
+    echo "[WSL] xdg-open - Windows browser helper"
+    if command_exists xdg-open; then
+        log_success "xdg-open is already available ($(command -v xdg-open))"
+    else
+        log_info "Installing WSL xdg-open helper to $HOME/.local/bin/xdg-open..."
+        mkdir -p "$HOME/.local/bin"
+        if cat > "$HOME/.local/bin/xdg-open" <<'EOF'
+#!/usr/bin/env bash
+# WSL xdg-open wrapper - opens URLs and files in the Windows host browser/handler
+set -euo pipefail
+
+if [ $# -lt 1 ]; then
+    echo "Usage: xdg-open <url-or-file>" >&2
+    exit 1
+fi
+
+target="$1"
+
+# Convert existing local Linux paths to Windows paths when wslpath is available
+if [[ "$target" != *"://"* ]] && [ -e "$target" ] && command -v wslpath &>/dev/null; then
+    target="$(wslpath -w "$target")"
+fi
+
+if command -v wslview &>/dev/null; then
+    exec wslview "$target"
+fi
+
+# Prefer PowerShell Start-Process via WSLENV (/w: WSL -> Win32) to safely preserve &, ?, =, quotes, and long OAuth URLs
+ps_bin=""
+if command -v powershell.exe &>/dev/null; then
+    ps_bin="powershell.exe"
+elif [ -x /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ]; then
+    ps_bin="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+fi
+
+if [ -n "$ps_bin" ]; then
+    WSL_OPEN_TARGET="$target" WSLENV="${WSLENV:+${WSLENV}:}WSL_OPEN_TARGET/w" \
+        "$ps_bin" -NoProfile -NonInteractive -InputFormat None \
+        -Command 'Start-Process -FilePath $env:WSL_OPEN_TARGET' </dev/null
+    exit $?
+fi
+
+# Fallback to explorer.exe (returns exit code 1 even on success)
+explorer_bin=""
+if command -v explorer.exe &>/dev/null; then
+    explorer_bin="explorer.exe"
+elif [ -x /mnt/c/Windows/explorer.exe ]; then
+    explorer_bin="/mnt/c/Windows/explorer.exe"
+fi
+
+if [ -n "$explorer_bin" ]; then
+    "$explorer_bin" "$target" </dev/null || true
+    exit 0
+fi
+
+echo "xdg-open (WSL): could not find wslview, powershell.exe, or explorer.exe" >&2
+exit 1
+EOF
+        then
+            chmod +x "$HOME/.local/bin/xdg-open"
+            log_success "WSL xdg-open helper installed to $HOME/.local/bin/xdg-open"
+        else
+            log_error "Failed to install WSL xdg-open helper"
+            FAILED_PACKAGES+=("xdg-open (WSL)")
+        fi
     fi
 fi
 
@@ -163,7 +290,16 @@ command_exists starship && echo "  - starship $(starship --version 2>/dev/null |
 command_exists zoxide && echo "  - zoxide $(zoxide --version 2>/dev/null || echo '')"
 command_exists fzf && echo "  - fzf $(fzf --version 2>/dev/null || echo '')"
 font_installed && echo "  - JetBrainsMono Nerd Font"
+if [ "$WSL_MODE" = true ]; then
+    command_exists xdg-open && echo "  - xdg-open ($(command -v xdg-open))"
+fi
 echo ""
 echo "Next steps:"
-echo "  - Set your terminal font to 'JetBrainsMono Nerd Font' or 'JetBrainsMono NF'"
+if [ "$WSL_MODE" = true ]; then
+    echo "  - On Windows (for Windows Terminal), install JetBrainsMono Nerd Font:"
+    echo "      winget install DEVCOM.JetBrainsMonoNerdFont"
+    echo "  - Set your Windows Terminal Ubuntu profile font to 'JetBrainsMono Nerd Font'"
+else
+    echo "  - Set your terminal font to 'JetBrainsMono Nerd Font' or 'JetBrainsMono NF'"
+fi
 echo "  - Restart your terminal for changes to take effect"

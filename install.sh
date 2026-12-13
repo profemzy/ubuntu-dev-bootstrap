@@ -22,12 +22,21 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
+# Available components (kept in sync with install-all.sh for --skip validation)
+AVAILABLE_COMPONENTS="zsh shelltools fastfetch uv rust golang mise nodejs ruby docker stow dotfiles tmux lazyvim devops lazygit lazydocker claude agy zed shell"
+
 # Default values
 PROFILE="full"
+PROFILE_SET=false
 DOTFILES_URL="https://github.com/profemzy/dotfiles.git"
+DOTFILES_SET=false
+WSL_MODE=false
+WSL_SET=false
+WSL_DETECTED=false
 NON_INTERACTIVE=false
 DRY_RUN=false
 VERBOSE=false
+declare -a SKIP_COMPONENTS=()
 
 # Temporary directory
 TEMP_DIR=""
@@ -64,6 +73,7 @@ trap cleanup EXIT
 
 # Usage information
 usage() {
+    local exit_code="${1:-0}"
     cat << EOF
 Usage: install.sh [OPTIONS]
 
@@ -72,16 +82,19 @@ Ubuntu Developer Bootstrap - Automated development environment setup
 OPTIONS:
     -p, --profile PROFILE     Installation profile (minimal, frontend, devops, full)
     -d, --dotfiles URL        Custom dotfiles repository URL
+    -s, --skip COMP           Skip component(s). Can be used multiple times or comma-separated
+    --wsl                     Enable WSL-specific setup (auto-detected on WSL)
+    --no-wsl                  Disable WSL-specific setup even if running in WSL
     -n, --non-interactive     Skip all prompts, use defaults
     --dry-run                 Preview what would be installed
     -v, --verbose             Show detailed output
     -h, --help                Show this help message
 
 PROFILES:
-    minimal     Shell tools, mise, stow (base layer)
-    frontend    minimal + Node.js, Lazygit, LazyVim, tmux, dotfiles
-    devops      minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud CLIs
-    full        frontend + devops + Ruby, Rust, Go, uv, fastfetch
+    minimal     Shell tools, mise, stow, dotfiles, default shell (base layer)
+    frontend    minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, Antigravity CLI (agy)
+    devops      minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs, Claude Code, agy
+    full        frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config
 
 EXAMPLES:
     curl -sSL https://raw.githubusercontent.com/profemzy/ubuntu-dev-bootstrap/master/install.sh | bash
@@ -90,7 +103,32 @@ EXAMPLES:
     curl -sSL ... | bash -s -- --dry-run
 
 EOF
-    exit 0
+    exit "$exit_code"
+}
+
+# Check if a word is present in a space-separated list (exact match, no globbing)
+word_in_list() {
+    local target="$1"
+    local list="$2"
+    local -a items=()
+    local item
+    read -ra items <<< "$list"
+    for item in "${items[@]}"; do
+        if [[ "$item" == "$target" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Validate component name
+validate_component() {
+    local comp="$1"
+    if ! word_in_list "$comp" "$AVAILABLE_COMPONENTS"; then
+        log_error "Unknown component: $comp"
+        echo "Available components: $AVAILABLE_COMPONENTS"
+        exit 1
+    fi
 }
 
 # Parse command line arguments
@@ -103,6 +141,7 @@ parse_args() {
                     exit 1
                 fi
                 PROFILE="$2"
+                PROFILE_SET=true
                 shift 2
                 ;;
             -d|--dotfiles)
@@ -111,7 +150,32 @@ parse_args() {
                     exit 1
                 fi
                 DOTFILES_URL="$2"
+                DOTFILES_SET=true
                 shift 2
+                ;;
+            -s|--skip)
+                if [[ -z "${2:-}" ]]; then
+                    log_error "--skip requires a component name"
+                    exit 1
+                fi
+                local -a comps=()
+                local comp
+                IFS=',' read -ra comps <<< "$2"
+                for comp in "${comps[@]}"; do
+                    validate_component "$comp"
+                    SKIP_COMPONENTS+=("$comp")
+                done
+                shift 2
+                ;;
+            --wsl)
+                WSL_MODE=true
+                WSL_SET=true
+                shift
+                ;;
+            --no-wsl)
+                WSL_MODE=false
+                WSL_SET=true
+                shift
                 ;;
             -n|--non-interactive)
                 NON_INTERACTIVE=true
@@ -126,11 +190,11 @@ parse_args() {
                 shift
                 ;;
             -h|--help)
-                usage
+                usage 0
                 ;;
             *)
                 log_error "Unknown option: $1"
-                usage
+                usage 1
                 ;;
         esac
     done
@@ -139,13 +203,21 @@ parse_args() {
 # Validate profile name
 validate_profile() {
     local profile="$1"
-    local valid_profiles="minimal frontend devops full"
+    case "$profile" in
+        minimal|frontend|devops|full)
+            return 0
+            ;;
+        *)
+            log_error "Invalid profile: $profile"
+            echo "Valid profiles: minimal frontend devops full"
+            exit 1
+            ;;
+    esac
+}
 
-    if [[ ! " $valid_profiles " =~ " $profile " ]]; then
-        log_error "Invalid profile: $profile"
-        echo "Valid profiles: $valid_profiles"
-        exit 1
-    fi
+# Check if running inside Windows Subsystem for Linux (WSL)
+is_wsl_env() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] || grep -qiE 'microsoft|wsl' "${WSL_PROC_VERSION_FILE:-/proc/version}" 2>/dev/null
 }
 
 # Check if running interactively (stdin is not a tty)
@@ -154,26 +226,43 @@ is_piped() {
     [ ! -t 0 ]
 }
 
+# Check if a controlling terminal can actually be opened
+tty_available() {
+    { : </dev/tty; } 2>/dev/null
+}
+
+# Read a single line from terminal (handles curl | bash piped stdin safely)
+read_from_user() {
+    local __resultvar="$1"
+    local input=""
+
+    set +e
+    if is_piped; then
+        if tty_available; then
+            read -r input < /dev/tty
+        fi
+    else
+        read -r input
+    fi
+    set -e
+
+    printf -v "$__resultvar" '%s' "$input"
+}
+
 # Prompt user for profile selection (interactive mode)
 prompt_profile() {
     echo ""
     echo "Select an installation profile:"
     echo ""
-    echo "  1) minimal     - Shell tools, mise, stow (base layer)"
-    echo "  2) frontend    - minimal + Node.js, Lazygit, LazyVim, tmux, dotfiles"
-    echo "  3) devops      - minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud CLIs"
-    echo "  4) full        - frontend + devops + Ruby, Rust, Go, uv, fastfetch"
+    echo "  1) minimal     - Shell tools, mise, stow, dotfiles, default shell (base layer)"
+    echo "  2) frontend    - minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, agy"
+    echo "  3) devops      - minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs, Claude Code, agy"
+    echo "  4) full        - frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config"
     echo ""
     echo -n "Enter choice [1-4] (default: 4): "
 
-    # Temporarily disable errexit for read, as it may fail in piped contexts
-    set +e
-    if is_piped; then
-        read -r choice < /dev/tty
-    else
-        read -r choice
-    fi
-    set -e
+    local choice=""
+    read_from_user choice
 
     # Default to 4 if read failed or returned empty
     choice="${choice:-4}"
@@ -199,14 +288,8 @@ prompt_dotfiles() {
     echo "Enter a custom dotfiles URL (or press Enter for default):"
     echo -n "> "
 
-    # Temporarily disable errexit for read
-    set +e
-    if is_piped; then
-        read -r custom_url < /dev/tty
-    else
-        read -r custom_url
-    fi
-    set -e
+    local custom_url=""
+    read_from_user custom_url
 
     if [[ -n "$custom_url" ]]; then
         DOTFILES_URL="$custom_url"
@@ -216,18 +299,55 @@ prompt_dotfiles() {
     fi
 }
 
+# Prompt user for optional WSL-specific setup (interactive mode)
+prompt_wsl() {
+    echo ""
+    local answer=""
+    if [ "$WSL_DETECTED" = true ]; then
+        echo "WSL environment detected."
+        echo -n "Enable WSL-specific setup (skips desktop Zed config, adapts Docker & terminal font guidance)? [Y/n]: "
+        read_from_user answer
+        case "$answer" in
+            [nN]|[nN][oO])
+                WSL_MODE=false
+                log_info "WSL mode: disabled"
+                ;;
+            *)
+                WSL_MODE=true
+                log_info "WSL mode: enabled"
+                ;;
+        esac
+    else
+        echo -n "Are you installing on WSL (Windows Subsystem for Linux)? [y/N]: "
+        read_from_user answer
+        case "$answer" in
+            [yY]|[yY][eE][sS])
+                WSL_MODE=true
+                log_info "WSL mode: enabled"
+                ;;
+            *)
+                WSL_MODE=false
+                log_info "WSL mode: disabled"
+                ;;
+        esac
+    fi
+}
+
 # Download repository to temporary directory
 download_repo() {
-    TEMP_DIR="/tmp/ubuntu-dev-bootstrap-$(date +%Y%m%d%H%M%S)"
-
     log_step "1" "Downloading ubuntu-dev-bootstrap..."
 
     if [ "$DRY_RUN" = true ]; then
-        log_warning "[DRY-RUN] Would clone repository to: $TEMP_DIR"
+        log_warning "[DRY-RUN] Would clone repository to a temporary directory under /tmp"
         return 0
     fi
 
-    mkdir -p "$TEMP_DIR"
+    if ! command -v git &>/dev/null; then
+        log_error "git is not installed. Please install git first (e.g., sudo apt install -y git)."
+        exit 1
+    fi
+
+    TEMP_DIR="$(mktemp -d /tmp/ubuntu-dev-bootstrap-XXXXXXXXXX)"
 
     if ! git clone --branch "$REPO_BRANCH" --depth 1 "$REPO_URL" "$TEMP_DIR" 2>&1; then
         log_error "Failed to clone repository"
@@ -242,21 +362,47 @@ download_repo() {
 run_installer() {
     log_step "2" "Running installation..."
 
+    local installer_args=(
+        "--profile" "$PROFILE"
+        "--dotfiles-url" "$DOTFILES_URL"
+    )
+
+    if [ "$WSL_MODE" = true ]; then
+        installer_args+=("--wsl")
+    else
+        installer_args+=("--no-wsl")
+    fi
+
+    if [ "$NON_INTERACTIVE" = true ]; then
+        installer_args+=("--non-interactive")
+    fi
+
+    if [ "$VERBOSE" = true ]; then
+        installer_args+=("--verbose")
+    fi
+
+    if [ ${#SKIP_COMPONENTS[@]} -gt 0 ]; then
+        local skip
+        for skip in "${SKIP_COMPONENTS[@]}"; do
+            installer_args+=("--skip" "$skip")
+        done
+    fi
+
     if [ "$DRY_RUN" = true ]; then
-        log_warning "[DRY-RUN] Would run: ./install-all.sh --profile $PROFILE --dotfiles-url $DOTFILES_URL"
+        log_warning "[DRY-RUN] Would run: ./install-all.sh ${installer_args[*]}"
         echo ""
         echo "Components that would be installed for '$PROFILE' profile:"
         case "$PROFILE" in
             minimal)
-                echo "  - zsh, shelltools, stow, mise"
+                echo "  - zsh, shelltools, stow, mise, dotfiles, shell"
                 ;;
-        frontend)
-                echo "  - minimal + nodejs, tmux, lazygit, lazyvim, dotfiles"
+            frontend)
+                echo "  - minimal + nodejs, tmux, lazygit, lazyvim, claude, agy"
                 ;;
-        devops)
+            devops)
                 echo "  - minimal + docker, lazygit, lazydocker, kubectl, helm, terraform, ansible"
-                echo "  - cloud CLIs: aws, gcloud, az"
-                echo "  - k9s, argocd, flux, stern, yq, httpie"
+                echo "  - cloud/Git CLIs: aws, gcloud, az, gh, glab"
+                echo "  - k9s, argocd, flux, stern, yq, httpie, claude, agy"
                 ;;
             full)
                 echo "  - frontend + devops + ruby, rust, golang, uv, fastfetch, zed"
@@ -267,18 +413,7 @@ run_installer() {
 
     cd "$TEMP_DIR"
 
-    # Run install-all.sh with the appropriate flags
-    local installer_args=(
-        "--profile" "$PROFILE"
-        "--dotfiles-url" "$DOTFILES_URL"
-    )
-
-    if [ "$NON_INTERACTIVE" = true ]; then
-        installer_args+=("--non-interactive")
-    fi
-
     if [ "$VERBOSE" = true ]; then
-        installer_args+=("--verbose")
         log_info "Running: ./install-all.sh ${installer_args[*]}"
     fi
 
@@ -306,13 +441,28 @@ print_next_steps() {
     echo "==================================="
     echo ""
     echo "Next steps:"
-    echo "  1. Log out and log back in for shell changes to take effect"
-    echo "  2. Configure cloud CLI authentication:"
+    if [ "$WSL_MODE" = true ]; then
+        echo "  1. Restart WSL from Windows PowerShell ('wsl --shutdown') and reopen Ubuntu"
+        echo "     so default shell and Docker group changes take effect"
+        echo "  2. Install JetBrainsMono Nerd Font on Windows for Windows Terminal:"
+        echo "     winget install DEVCOM.JetBrainsMonoNerdFont"
+        echo "  3. Configure cloud CLI authentication (use --no-launch-browser / --use-device-code if needed):"
+    else
+        echo "  1. Log out and log back in for shell changes to take effect"
+        echo "  2. Configure cloud CLI authentication:"
+    fi
     echo "     - AWS:        aws configure"
     echo "     - Google:     gcloud init"
     echo "     - Azure:      az login"
     echo "     - GitHub:     gh auth login"
-    echo "  3. Configure Kubernetes:"
+    echo "     - GitLab:     glab auth login --hostname gitlab.com"
+    echo "     - Claude:     claude"
+    echo "     - Antigravity: agy"
+    if [ "$WSL_MODE" = true ]; then
+        echo "  4. Configure Kubernetes:"
+    else
+        echo "  3. Configure Kubernetes:"
+    fi
     echo "     - kubectl:    kubectl config view"
     echo "     - ArgoCD:     argocd login <server>"
     echo "     - Flux:       flux check --pre"
@@ -332,13 +482,49 @@ main() {
     echo "==================================="
     echo ""
 
-    # Interactive prompts (if not non-interactive)
+    # Detect WSL environment
+    if is_wsl_env; then
+        WSL_DETECTED=true
+    fi
+
+    # Switch to non-interactive mode when running headless without a controlling TTY
+    if [ "$DRY_RUN" = false ] && [ "$NON_INTERACTIVE" = false ] && is_piped && ! tty_available; then
+        log_warning "No controlling terminal available; switching to non-interactive mode"
+        NON_INTERACTIVE=true
+    fi
+
+    # Interactive prompts (only for values not explicitly supplied via CLI flags)
     if [ "$NON_INTERACTIVE" = false ] && [ "$DRY_RUN" = false ]; then
-        prompt_profile
-        prompt_dotfiles
+        if [ "$PROFILE_SET" = false ]; then
+            prompt_profile
+        else
+            log_info "Profile: $PROFILE"
+        fi
+        if [ "$DOTFILES_SET" = false ]; then
+            prompt_dotfiles
+        else
+            log_info "Dotfiles: $DOTFILES_URL"
+        fi
+        if [ "$WSL_SET" = false ]; then
+            prompt_wsl
+        else
+            log_info "WSL mode: $([ "$WSL_MODE" = true ] && echo enabled || echo disabled)"
+        fi
     else
+        if [ "$WSL_SET" = false ] && [ "$WSL_DETECTED" = true ]; then
+            WSL_MODE=true
+        fi
         log_info "Profile: $PROFILE"
         log_info "Dotfiles: $DOTFILES_URL"
+        if [ "$WSL_MODE" = true ]; then
+            if [ "$WSL_SET" = true ]; then
+                log_info "WSL mode: enabled"
+            else
+                log_info "WSL mode: enabled (auto-detected)"
+            fi
+        elif [ "$WSL_SET" = true ]; then
+            log_info "WSL mode: disabled"
+        fi
         if [ "$NON_INTERACTIVE" = true ]; then
             log_info "Mode: non-interactive"
         fi

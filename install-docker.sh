@@ -23,10 +23,46 @@ cleanup() {
 
 trap cleanup EXIT
 
+is_wsl_env() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] || grep -qiE 'microsoft|wsl' "${WSL_PROC_VERSION_FILE:-/proc/version}" 2>/dev/null
+}
+
+WSL_MODE=false
+WSL_SET=false
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --wsl)
+            WSL_MODE=true
+            WSL_SET=true
+            shift
+            ;;
+        --no-wsl)
+            WSL_MODE=false
+            WSL_SET=true
+            shift
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$WSL_SET" = false ] && is_wsl_env; then
+    WSL_MODE=true
+fi
+
 # Check if Docker is already installed
 if command -v docker &>/dev/null; then
-    log_success "Docker is already installed"
-    docker --version
+    docker_bin="$(command -v docker)"
+    docker_real="$(readlink -f "$docker_bin" 2>/dev/null || echo "$docker_bin")"
+    if [ "$WSL_MODE" = true ] && [[ "$docker_real" == *docker-desktop* ]]; then
+        log_success "Docker is already available via Docker Desktop WSL integration"
+    else
+        log_success "Docker is already installed"
+    fi
+    docker --version 2>/dev/null || true
     exit 0
 fi
 
@@ -52,7 +88,7 @@ sudo install -m 0755 -d /etc/apt/keyrings
 
 if [ -f /etc/apt/keyrings/docker.gpg ]; then
     log_info "Docker GPG key already exists, removing for fresh install..."
-    sudo rm /etc/apt/keyrings/docker.gpg
+    sudo rm -f /etc/apt/keyrings/docker.gpg
 fi
 
 if ! curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg; then
@@ -65,12 +101,7 @@ sudo chmod a+r /etc/apt/keyrings/docker.gpg
 # Add Docker repository
 # Note: Pop!_OS uses UBUNTU_CODENAME from /etc/os-release
 log_info "Adding Docker repository..."
-UBUNTU_CODENAME=$(. /etc/os-release && echo "$UBUNTU_CODENAME")
-
-if [ -z "$UBUNTU_CODENAME" ]; then
-    # Fallback for Pop!_OS if UBUNTU_CODENAME is not set
-    UBUNTU_CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
-fi
+UBUNTU_CODENAME="$(. /etc/os-release && echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
 
 if [ -z "$UBUNTU_CODENAME" ]; then
     log_error "Could not determine Ubuntu codename"
@@ -95,26 +126,42 @@ if ! sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plu
 fi
 
 # Add user to docker group
-log_info "Adding $USER to docker group..."
-if ! sudo usermod -aG docker "$USER"; then
+TARGET_USER="${USER:-$(id -un)}"
+log_info "Adding $TARGET_USER to docker group..."
+if ! sudo usermod -aG docker "$TARGET_USER"; then
     log_error "Failed to add user to docker group"
     exit 1
 fi
 
-# Start and enable Docker service
+# Start and enable Docker service (handle WSL with or without systemd)
 log_info "Starting Docker service..."
-if ! sudo systemctl start docker; then
-    log_error "Failed to start Docker service"
-    exit 1
-fi
+if [ -d "${SYSTEMD_RUN_DIR:-/run/systemd/system}" ]; then
+    if ! sudo systemctl start docker; then
+        log_error "Failed to start Docker service"
+        exit 1
+    fi
 
-if ! sudo systemctl enable docker; then
-    log_error "Failed to enable Docker service"
-    exit 1
+    if ! sudo systemctl enable docker; then
+        log_error "Failed to enable Docker service"
+        exit 1
+    fi
+else
+    log_warning "systemd is not active; starting Docker daemon via 'service' instead"
+    if ! sudo service docker start; then
+        log_error "Failed to start Docker service via 'service docker start'"
+        exit 1
+    fi
+    if [ "$WSL_MODE" = true ]; then
+        log_warning "To auto-start Docker in WSL, enable systemd in /etc/wsl.conf ([boot] systemd=true) or run 'sudo service docker start' per session."
+    fi
 fi
 
 log_success "Docker CE installation complete!"
 docker --version
 echo ""
-log_warning "IMPORTANT: You need to log out and log back in for docker group membership to take effect."
-log_info "After logging back in, you can run 'docker run hello-world' to verify the installation."
+if [ "$WSL_MODE" = true ]; then
+    log_warning "IMPORTANT (WSL): Restart WSL from Windows PowerShell ('wsl --shutdown') and reopen Ubuntu for docker group membership to take effect."
+else
+    log_warning "IMPORTANT: You need to log out and log back in for docker group membership to take effect."
+fi
+log_info "After restarting your session, you can run 'docker run hello-world' to verify the installation."
