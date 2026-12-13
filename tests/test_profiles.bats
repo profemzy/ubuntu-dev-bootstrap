@@ -14,57 +14,51 @@ load 'test_helper'
     [[ "$output" =~ "full" ]]
 }
 
-@test "profiles: minimal profile excludes nodejs and dotfiles" {
+@test "profiles: minimal profile includes base components, dotfiles, and shell" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Node.js..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
-    [[ "$output" =~ "Dotfiles..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
+    assert_component_included "$output" "Zsh" "minimal"
+    assert_component_included "$output" "Shell tools (starship, zoxide, fzf, fonts)" "minimal"
+    assert_component_included "$output" "mise (version manager)" "minimal"
+    assert_component_included "$output" "stow" "minimal"
+    assert_component_included "$output" "Dotfiles" "minimal"
+    assert_component_included "$output" "Set default shell" "minimal"
 }
 
-@test "profiles: minimal profile includes zsh, shelltools, mise, stow" {
+@test "profiles: minimal profile excludes nodejs, docker, and devops" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Zsh..." ]]
-    [[ "$output" != *"Zsh..."$'\n'"[WARN] Not included in 'minimal' profile"* ]]
-    [[ "$output" =~ "Shell tools (starship, zoxide, fzf, fonts)..." ]]
-    [[ "$output" =~ "mise (version manager)..." ]]
-    [[ "$output" =~ "stow..." ]]
+    assert_component_excluded "$output" "Node.js" "minimal"
+    assert_component_excluded "$output" "Docker CE" "minimal"
+    assert_component_excluded "$output" "DevOps tools" "minimal"
 }
 
 @test "profiles: frontend profile includes nodejs and dotfiles" {
     run ./install-all.sh --profile frontend --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Node.js..." ]]
-    [[ "$output" != *"Node.js..."$'\n'"[WARN] Not included in 'frontend' profile"* ]]
-    [[ "$output" =~ "Dotfiles..." ]]
-    [[ "$output" != *"Dotfiles..."$'\n'"[WARN] Not included in 'frontend' profile"* ]]
+    assert_component_included "$output" "Node.js" "frontend"
+    assert_component_included "$output" "Dotfiles" "frontend"
 }
 
 @test "profiles: frontend profile excludes devops tools" {
     run ./install-all.sh --profile frontend --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "DevOps tools..." ]]
-    [[ "$output" =~ "Not included in 'frontend' profile" ]]
+    assert_component_excluded "$output" "DevOps tools" "frontend"
 }
 
-@test "profiles: devops profile includes docker and devops tools" {
+@test "profiles: devops profile includes docker, devops tools, and dotfiles" {
     run ./install-all.sh --profile devops --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Docker CE..." ]]
-    [[ "$output" != *"Docker CE..."$'\n'"[WARN] Not included in 'devops' profile"* ]]
-    [[ "$output" =~ "DevOps tools..." ]]
-    [[ "$output" != *"DevOps tools..."$'\n'"[WARN] Not included in 'devops' profile"* ]]
+    assert_component_included "$output" "Docker CE" "devops"
+    assert_component_included "$output" "DevOps tools" "devops"
+    assert_component_included "$output" "Dotfiles" "devops"
 }
 
 @test "profiles: devops profile excludes nodejs and ruby" {
     run ./install-all.sh --profile devops --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Node.js..." ]]
-    [[ "$output" =~ "Not included in 'devops' profile" ]]
-    [[ "$output" =~ "Ruby..." ]]
-    [[ "$output" =~ "Not included in 'devops' profile" ]]
+    assert_component_excluded "$output" "Node.js" "devops"
+    assert_component_excluded "$output" "Ruby" "devops"
 }
 
 @test "profiles: full profile includes all components" {
@@ -95,38 +89,31 @@ load 'test_helper'
 @test "profiles: frontend profile includes lazygit and lazyvim" {
     run ./install-all.sh --profile frontend --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Lazygit..." ]]
-    [[ "$output" != *"Lazygit..."$'\n'"[WARN] Not included in 'frontend' profile"* ]]
-    [[ "$output" =~ "LazyVim..." ]]
-    [[ "$output" != *"LazyVim..."$'\n'"[WARN] Not included in 'frontend' profile"* ]]
+    assert_component_included "$output" "Lazygit" "frontend"
+    assert_component_included "$output" "LazyVim" "frontend"
 }
 
 @test "profiles: devops profile includes lazygit and lazydocker" {
     run ./install-all.sh --profile devops --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Lazygit..." ]]
-    [[ "$output" != *"Lazygit..."$'\n'"[WARN] Not included in 'devops' profile"* ]]
-    [[ "$output" =~ "Lazydocker..." ]]
-    [[ "$output" != *"Lazydocker..."$'\n'"[WARN] Not included in 'devops' profile"* ]]
+    assert_component_included "$output" "Lazygit" "devops"
+    assert_component_included "$output" "Lazydocker" "devops"
 }
 
 @test "profiles: full profile includes lazygit, lazydocker, and lazyvim" {
     run ./install-all.sh --profile full --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Lazygit..." ]]
-    [[ "$output" =~ "Lazydocker..." ]]
-    [[ "$output" =~ "LazyVim..." ]]
+    assert_component_included "$output" "Lazygit" "full"
+    assert_component_included "$output" "Lazydocker" "full"
+    assert_component_included "$output" "LazyVim" "full"
 }
 
 @test "profiles: minimal profile excludes lazygit, lazydocker, and lazyvim" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Lazygit..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
-    [[ "$output" =~ "Lazydocker..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
-    [[ "$output" =~ "LazyVim..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
+    assert_component_excluded "$output" "Lazygit" "minimal"
+    assert_component_excluded "$output" "Lazydocker" "minimal"
+    assert_component_excluded "$output" "LazyVim" "minimal"
 }
 
 @test "profiles: --skip lazygit with frontend profile" {
@@ -138,33 +125,81 @@ load 'test_helper'
 @test "profiles: frontend profile includes tmux" {
     run ./install-all.sh --profile frontend --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "tmux..." ]]
-    [[ "$output" != *"tmux..."$'\n'"[WARN] Not included in 'frontend' profile"* ]]
+    assert_component_included "$output" "tmux" "frontend"
 }
 
 @test "profiles: full profile includes tmux" {
     run ./install-all.sh --profile full --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "tmux..." ]]
-    [[ "$output" != *"tmux..."$'\n'"[WARN] Not included in 'full' profile"* ]]
+    assert_component_included "$output" "tmux" "full"
 }
 
 @test "profiles: minimal profile excludes tmux" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "tmux..." ]]
-    [[ "$output" =~ "Not included in 'minimal' profile" ]]
+    assert_component_excluded "$output" "tmux" "minimal"
 }
 
 @test "profiles: devops profile excludes tmux" {
     run ./install-all.sh --profile devops --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "tmux..." ]]
-    [[ "$output" =~ "Not included in 'devops' profile" ]]
+    assert_component_excluded "$output" "tmux" "devops"
 }
 
 @test "profiles: --skip tmux with frontend profile" {
     run ./install-all.sh --profile frontend --skip tmux --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" =~ "Skipped by user (--skip tmux)" ]]
+}
+
+@test "profiles: unknown option exits with non-zero status" {
+    run ./install-all.sh --unknown-flag
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "Unknown option" ]]
+}
+
+@test "profiles: regex metacharacters are rejected by --skip validation" {
+    run ./install-all.sh --skip ".*" --dry-run
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "Unknown component" ]]
+}
+
+@test "profiles: step numbering is consistent (1/21 through 21/21)" {
+    run ./install-all.sh --profile full --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "[1/21]" ]]
+    [[ "$output" =~ "[21/21]" ]]
+    [[ "$output" != *"/18]"* ]]
+    [[ "$output" != *"/19]"* ]]
+}
+
+@test "profiles: frontend, devops, and full include claude and agy; minimal excludes them" {
+    run ./install-all.sh --profile minimal --dry-run
+    [ "$status" -eq 0 ]
+    assert_component_excluded "$output" "Claude Code" "minimal"
+    assert_component_excluded "$output" "Antigravity CLI (agy)" "minimal"
+
+    for profile in frontend devops full; do
+        run ./install-all.sh --profile "$profile" --dry-run
+        [ "$status" -eq 0 ]
+        assert_component_included "$output" "Claude Code" "$profile"
+        assert_component_included "$output" "Antigravity CLI (agy)" "$profile"
+    done
+}
+
+@test "profiles: --skip claude,agy skips both AI CLIs" {
+    run ./install-all.sh --profile full --skip claude,agy --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "Skipped by user (--skip claude)" ]]
+    [[ "$output" =~ "Skipped by user (--skip agy)" ]]
+}
+
+@test "profiles: --non-interactive forwards flag to set-shell.sh" {
+    setup_isolated_env
+    make_stub getent 'echo "user:x:1000:1000::/home/user:/bin/bash"'
+    make_stub zsh 'exit 0'
+
+    run ./install-all.sh --profile minimal --non-interactive --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "./set-shell.sh --non-interactive" ]]
 }

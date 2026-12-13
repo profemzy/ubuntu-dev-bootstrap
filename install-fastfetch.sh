@@ -27,16 +27,25 @@ if command -v fastfetch &>/dev/null; then
     exit 0
 fi
 
-log_info "Adding fastfetch PPA..."
-if ! sudo add-apt-repository -y ppa:zhangsongcui3371/fastfetch; then
-    log_error "Failed to add fastfetch PPA"
-    exit 1
-fi
-
 log_info "Updating package lists..."
 if ! sudo apt update; then
     log_error "Failed to update package lists"
     exit 1
+fi
+
+if ! apt-cache show fastfetch &>/dev/null; then
+    log_info "fastfetch not in default repos; adding fastfetch PPA..."
+    if ! command -v add-apt-repository &>/dev/null; then
+        sudo apt install -y software-properties-common
+    fi
+    if ! sudo add-apt-repository -y ppa:zhangsongcui3371/fastfetch; then
+        log_error "Failed to add fastfetch PPA"
+        exit 1
+    fi
+    if ! sudo apt update; then
+        log_error "Failed to update package lists after adding PPA"
+        exit 1
+    fi
 fi
 
 log_info "Installing fastfetch..."

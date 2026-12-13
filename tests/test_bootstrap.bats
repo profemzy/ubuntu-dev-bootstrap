@@ -69,3 +69,41 @@ load 'test_helper'
     [ "$status" -eq 1 ]
     [[ "$output" =~ "requires a URL" ]]
 }
+
+@test "bootstrap: unknown option exits with non-zero status" {
+    run ./install.sh --definitely-unknown
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "Unknown option" ]]
+}
+
+@test "bootstrap: --skip is accepted and forwarded in dry-run" {
+    run ./install.sh --dry-run --non-interactive --profile full --skip docker
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "--skip docker" ]]
+}
+
+@test "bootstrap: missing argument for --skip shows error" {
+    run ./install.sh --skip
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "requires a component name" ]]
+}
+
+@test "bootstrap: --skip rejects unknown component" {
+    run ./install.sh --dry-run --non-interactive --skip bogus
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "Unknown component" ]]
+}
+
+@test "bootstrap: --skip validates comma-separated components" {
+    run ./install.sh --dry-run --non-interactive --skip zsh,bogus
+    [ "$status" -eq 1 ]
+    [[ "$output" =~ "Unknown component" ]]
+}
+
+@test "bootstrap: --skip accepts claude and agy" {
+    run ./install.sh --dry-run --non-interactive --skip claude,agy
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "--skip claude" ]]
+    [[ "$output" =~ "--skip agy" ]]
+}
+

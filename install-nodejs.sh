@@ -27,6 +27,12 @@ cleanup() {
 
 trap cleanup EXIT
 
+# Skip if Node.js is already installed
+if command -v node &>/dev/null; then
+    log_success "Node.js is already installed ($(node --version 2>/dev/null || echo 'unknown'))"
+    exit 0
+fi
+
 # Check if mise is installed
 if ! command -v mise &>/dev/null; then
     # Try the local bin path
@@ -52,13 +58,13 @@ fi
 
 # Install Node.js version from mise config, if present.
 # Note: mise expects the plugin name `node` (alias), not `nodejs`.
-if [ -f ~/.tool-versions ] && grep -q "node" ~/.tool-versions; then
+if [ -f "$HOME/.tool-versions" ] && grep -Eq '^[[:space:]]*node([[:space:]]|$)' "$HOME/.tool-versions"; then
     log_info "Installing Node.js from .tool-versions..."
     if ! mise install node; then
         log_error "Failed to install Node.js from .tool-versions"
         exit 1
     fi
-elif [ -f mise.toml ] && grep -q "node" mise.toml; then
+elif [ -f mise.toml ] && grep -Eq '^[[:space:]]*node[[:space:]]*=' mise.toml; then
     log_info "Installing Node.js from mise.toml..."
     if ! mise install node; then
         log_error "Failed to install Node.js from mise.toml"
@@ -66,11 +72,11 @@ elif [ -f mise.toml ] && grep -q "node" mise.toml; then
     fi
 else
     log_info "Installing Node.js v${NODE_VERSION}..."
-    if ! mise install node@${NODE_VERSION}; then
+    if ! mise install "node@${NODE_VERSION}"; then
         log_error "Failed to install Node.js v${NODE_VERSION}"
         exit 1
     fi
-    if ! mise use -g node@${NODE_VERSION}; then
+    if ! mise use -g "node@${NODE_VERSION}"; then
         log_error "Failed to set Node.js v${NODE_VERSION} as global default"
         exit 1
     fi

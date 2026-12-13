@@ -87,15 +87,13 @@ echo "[2/2] LazyVim configuration"
 LAZYVIM_DIR="$HOME/.config/nvim"
 LAZYVIM_STARTER="https://github.com/LazyVim/starter"
 
-# Check if nvim config directory already exists
-if [ -d "$LAZYVIM_DIR" ]; then
-    if is_symlink "$LAZYVIM_DIR"; then
-        # Managed by stow/dotfiles - skip
-        log_warning "~/.config/nvim is a symlink (managed by stow/dotfiles)"
-        log_info "Skipping LazyVim install to preserve your dotfiles-managed Neovim config"
-        exit 0
-    fi
-
+# Check if nvim config path already exists (check symlink first so broken symlinks are caught too)
+if is_symlink "$LAZYVIM_DIR"; then
+    # Managed by stow/dotfiles - skip
+    log_warning "~/.config/nvim is a symlink (managed by stow/dotfiles)"
+    log_info "Skipping LazyVim install to preserve your dotfiles-managed Neovim config"
+    exit 0
+elif [ -d "$LAZYVIM_DIR" ]; then
     # Check if it's already a LazyVim install
     if [ -f "$LAZYVIM_DIR/init.lua" ]; then
         if grep -q "LazyVim" "$LAZYVIM_DIR/init.lua" 2>/dev/null; then
@@ -109,6 +107,8 @@ if [ -d "$LAZYVIM_DIR" ]; then
     log_warning "Existing Neovim config found, backing up to $(basename "$BACKUP_DIR")"
     mv "$LAZYVIM_DIR" "$BACKUP_DIR"
 fi
+
+mkdir -p "$HOME/.config"
 
 log_info "Cloning LazyVim starter..."
 if git clone "$LAZYVIM_STARTER" "$LAZYVIM_DIR"; then

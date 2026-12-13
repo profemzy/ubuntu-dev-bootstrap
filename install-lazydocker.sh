@@ -34,24 +34,33 @@ echo ""
 if command_exists lazydocker; then
     log_success "Lazydocker is already installed"
 else
+    case "$(uname -m)" in
+        x86_64|amd64) LAZYDOCKER_ARCH="x86_64" ;;
+        aarch64|arm64) LAZYDOCKER_ARCH="arm64" ;;
+        *)
+            log_error "Unsupported architecture for Lazydocker binary: $(uname -m)"
+            exit 1
+            ;;
+    esac
+
     log_info "Fetching latest Lazydocker version..."
-    LAZYDOCKER_VERSION=$(curl -fsSL https://api.github.com/repos/jesseduffield/lazydocker/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+    LAZYDOCKER_VERSION="$(curl -fsSL https://api.github.com/repos/jesseduffield/lazydocker/releases/latest 2>/dev/null | grep '"tag_name"' | cut -d'"' -f4 || true)"
     if [ -z "$LAZYDOCKER_VERSION" ]; then
         log_error "Failed to get Lazydocker version"
         exit 1
     fi
 
-    LAZYDOCKER_TAR="lazydocker_${LAZYDOCKER_VERSION#v}_Linux_x86_64.tar.gz"
-    log_info "Downloading Lazydocker ${LAZYDOCKER_VERSION}..."
-    if curl -fsSL -o "/tmp/${LAZYDOCKER_TAR}" "https://github.com/jesseduffield/lazydocker/releases/download/${LAZYDOCKER_VERSION}/${LAZYDOCKER_TAR}"; then
-        tar -xzf "/tmp/${LAZYDOCKER_TAR}" -C /tmp
-        sudo mv /tmp/lazydocker /usr/local/bin/lazydocker
-        sudo chmod +x /usr/local/bin/lazydocker
-        rm -f "/tmp/${LAZYDOCKER_TAR}"
+    LAZYDOCKER_TMP_DIR="$(mktemp -d /tmp/lazydocker-XXXXXX)"
+    LAZYDOCKER_TAR="lazydocker_${LAZYDOCKER_VERSION#v}_Linux_${LAZYDOCKER_ARCH}.tar.gz"
+    log_info "Downloading Lazydocker ${LAZYDOCKER_VERSION} (${LAZYDOCKER_ARCH})..."
+    if curl -fsSL -o "${LAZYDOCKER_TMP_DIR}/${LAZYDOCKER_TAR}" "https://github.com/jesseduffield/lazydocker/releases/download/${LAZYDOCKER_VERSION}/${LAZYDOCKER_TAR}" \
+        && tar -xzf "${LAZYDOCKER_TMP_DIR}/${LAZYDOCKER_TAR}" -C "$LAZYDOCKER_TMP_DIR" \
+        && sudo install -m 0755 "${LAZYDOCKER_TMP_DIR}/lazydocker" /usr/local/bin/lazydocker; then
+        rm -rf "$LAZYDOCKER_TMP_DIR"
         log_success "Lazydocker ${LAZYDOCKER_VERSION} installed successfully"
     else
-        rm -f "/tmp/${LAZYDOCKER_TAR}"
-        log_error "Failed to download Lazydocker"
+        rm -rf "$LAZYDOCKER_TMP_DIR"
+        log_error "Failed to install Lazydocker"
         exit 1
     fi
 fi

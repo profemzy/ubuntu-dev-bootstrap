@@ -30,6 +30,19 @@ DOTFILES_URL="https://github.com/profemzy/dotfiles.git"
 REPO_NAME="dotfiles"
 DOTFILES_DIR="$HOME/$REPO_NAME"
 
+usage() {
+    cat << EOF
+Usage: $(basename "$0") [OPTIONS]
+
+Clone and apply dotfiles using GNU Stow.
+
+OPTIONS:
+    --dotfiles-url URL    Custom dotfiles repository URL (default: $DOTFILES_URL)
+    -h, --help            Show this help message
+EOF
+    exit "${1:-0}"
+}
+
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -40,6 +53,9 @@ while [[ $# -gt 0 ]]; do
             fi
             DOTFILES_URL="$2"
             shift 2
+            ;;
+        -h|--help)
+            usage 0
             ;;
         *)
             log_error "Unknown option: $1"
@@ -56,6 +72,8 @@ fi
 
 cd "$HOME" || exit 1
 
+timestamp="$(date +%Y%m%d%H%M%S)"
+
 # Check if the repository already exists
 if [ -d "$DOTFILES_DIR" ]; then
     # Verify it's a valid git repository with correct remote
@@ -69,9 +87,9 @@ if [ -d "$DOTFILES_DIR" ]; then
             git -C "$DOTFILES_DIR" remote set-url origin "$DOTFILES_URL"
         fi
     else
-        log_warning "Directory exists but is not a git repository. Removing and re-cloning..."
-        rm -rf "$DOTFILES_DIR"
-        DOTFILES_DIR=""
+        dotfiles_backup="$HOME/${REPO_NAME}.pre-dotfiles.${timestamp}"
+        log_warning "Directory exists but is not a git repository. Backing up to $(basename "$dotfiles_backup") and re-cloning..."
+        mv "$DOTFILES_DIR" "$dotfiles_backup"
     fi
 fi
 
@@ -87,6 +105,9 @@ fi
 
 log_info "Preparing configs..."
 
+# Ensure ~/.config exists so stow does not symlink the entire ~/.config directory
+mkdir -p "$HOME/.config"
+
 if [ ! -f "$HOME/.zprofile" ]; then
     log_info "Creating .zprofile to load .profile for zsh login shells"
     cat > "$HOME/.zprofile" <<'EOF'
@@ -97,36 +118,40 @@ elif ! grep -Fqx '[ -f "$HOME/.profile" ] && . "$HOME/.profile"' "$HOME/.zprofil
     printf '\n%s\n' '[ -f "$HOME/.profile" ] && . "$HOME/.profile"' >> "$HOME/.zprofile"
 fi
 
-if [ -e ~/.zshrc ] && [ ! -L ~/.zshrc ]; then
-    backup_path="$HOME/.zshrc.pre-dotfiles.$(date +%Y%m%d%H%M%S)"
+# Only back up/replace targets for packages actually present in the dotfiles repo
+if [ -d "$DOTFILES_DIR/zshrc" ] && [ -e "$HOME/.zshrc" ] && [ ! -L "$HOME/.zshrc" ]; then
+    backup_path="$HOME/.zshrc.pre-dotfiles.${timestamp}"
     log_info "Backing up existing .zshrc to $(basename "$backup_path")"
-    mv ~/.zshrc "$backup_path"
+    mv "$HOME/.zshrc" "$backup_path"
 fi
 
-# Only remove configs if they're not already symlinks to dotfiles
-if [ -e ~/.config/nvim ] && [ ! -L ~/.config/nvim ]; then
-    log_info "Removing old nvim config (not a symlink)"
-    rm -rf ~/.config/nvim
+if [ -d "$DOTFILES_DIR/nvim" ]; then
+    if [ -e "$HOME/.config/nvim" ] && [ ! -L "$HOME/.config/nvim" ]; then
+        nvim_backup="$HOME/.config/nvim.pre-dotfiles.${timestamp}"
+        log_info "Backing up existing nvim config to $(basename "$nvim_backup")"
+        mv "$HOME/.config/nvim" "$nvim_backup"
+    fi
+
+    # Remove nvim cache/data directories only when replacing/stowing nvim config
+    log_info "Cleaning nvim caches..."
+    rm -rf "$HOME/.local/share/nvim/" "$HOME/.cache/nvim/"
 fi
 
-if [ -e ~/.config/starship.toml ] && [ ! -L ~/.config/starship.toml ]; then
-    log_info "Removing old starship config (not a symlink)"
-    rm -rf ~/.config/starship.toml
+if [ -d "$DOTFILES_DIR/starship" ] && [ -e "$HOME/.config/starship.toml" ] && [ ! -L "$HOME/.config/starship.toml" ]; then
+    starship_backup="$HOME/.config/starship.toml.pre-dotfiles.${timestamp}"
+    log_info "Backing up existing starship config to $(basename "$starship_backup")"
+    mv "$HOME/.config/starship.toml" "$starship_backup"
 fi
-
-# Always remove cache/data directories (should be regenerated)
-log_info "Cleaning caches..."
-rm -rf ~/.local/share/nvim/ ~/.cache/nvim/
 
 cd "$DOTFILES_DIR" || exit 1
 
 log_info "Applying dotfiles with stow..."
 
 # Apply each stow package with error handling
-# Note: Skipping ghostty and hyprland for Pop!_OS
+# Note: Skipping ghostty and hyprland for Ubuntu/Pop!_OS
 for pkg in zshrc nvim starship; do
     if [ -d "$pkg" ]; then
-        if ! stow "$pkg"; then
+        if ! stow --restow "$pkg"; then
             log_error "Failed to stow: $pkg"
             exit 1
         fi
