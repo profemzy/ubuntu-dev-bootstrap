@@ -278,6 +278,213 @@ EOF
 fi
 
 # ============================================================================
+# WSL Chrome DevTools bridge - keeps ~/.config/google-chrome/DevToolsActivePort
+# synced as a regular file for /browser (chrome-devtools-mcp uses O_NOFOLLOW)
+# ============================================================================
+if [ "$WSL_MODE" = true ]; then
+    echo ""
+    echo "[WSL] wsl-sync-chrome-devtools - Windows Chrome DevTools bridge"
+    CHROME_SYNC_BIN="$HOME/.local/bin/wsl-sync-chrome-devtools"
+    CHROME_SYNC_UNIT="$HOME/.config/systemd/user/wsl-chrome-devtools-sync.service"
+
+    if [ -x "$CHROME_SYNC_BIN" ]; then
+        log_success "wsl-sync-chrome-devtools is already installed ($CHROME_SYNC_BIN)"
+    else
+        log_info "Installing WSL Chrome DevTools sync helper to $CHROME_SYNC_BIN..."
+        mkdir -p "$HOME/.local/bin"
+        if cat > "$CHROME_SYNC_BIN" <<'EOF'
+#!/usr/bin/env bash
+# Sync Windows Chrome DevToolsActivePort to ~/.config/google-chrome/DevToolsActivePort
+# as a regular file (chrome-devtools-mcp opens it with O_NOFOLLOW and rejects symlinks).
+set -euo pipefail
+
+DST_DIR="${WSL_CHROME_DEVTOOLS_DST_DIR:-$HOME/.config/google-chrome}"
+DST_FILE="${DST_DIR}/DevToolsActivePort"
+POLL_INTERVAL="${WSL_CHROME_DEVTOOLS_INTERVAL:-2}"
+
+resolve_src() {
+    if [ -n "${WSL_CHROME_DEVTOOLS_SRC:-}" ]; then
+        printf '%s\n' "$WSL_CHROME_DEVTOOLS_SRC"
+        return 0
+    fi
+
+    local win_local=""
+    local cmd_bin=""
+    if command -v cmd.exe &>/dev/null; then
+        cmd_bin="cmd.exe"
+    elif [ -x /mnt/c/Windows/System32/cmd.exe ]; then
+        cmd_bin="/mnt/c/Windows/System32/cmd.exe"
+    fi
+
+    if [ -n "$cmd_bin" ] && command -v wslpath &>/dev/null; then
+        local raw=""
+        raw="$("$cmd_bin" /c "echo %LOCALAPPDATA%" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+        if [ -n "$raw" ] && [[ "$raw" != *"%LOCALAPPDATA%"* ]]; then
+            win_local="$(wslpath -u "$raw" 2>/dev/null || true)"
+        fi
+    fi
+
+    if [ -n "$win_local" ]; then
+        printf '%s/Google/Chrome/User Data/DevToolsActivePort\n' "$win_local"
+        return 0
+    fi
+
+    # Fallback: pick the newest DevToolsActivePort across Windows user profiles
+    local best=""
+    local candidate=""
+    for candidate in /mnt/c/Users/*/AppData/Local/Google/Chrome/"User Data"/DevToolsActivePort; do
+        if [ -f "$candidate" ]; then
+            if [ -z "$best" ] || [ "$candidate" -nt "$best" ]; then
+                best="$candidate"
+            fi
+        fi
+    done
+
+    if [ -n "$best" ]; then
+        printf '%s\n' "$best"
+        return 0
+    fi
+
+    return 1
+}
+
+LAST_STATE=""
+
+sync_once() {
+    local src="$1"
+    if [ ! -f "$src" ]; then
+        if [ -e "$DST_FILE" ] || [ -L "$DST_FILE" ]; then
+            rm -f "$DST_FILE"
+            if [ "$LAST_STATE" != "absent" ]; then
+                echo "Removed stale $DST_FILE (Windows Chrome remote debugging inactive)"
+                LAST_STATE="absent"
+            fi
+        fi
+        return 0
+    fi
+
+    local raw=""
+    IFS= read -r -d '' raw < "$src" || true
+    local content="${raw//$'\r'/}"
+    if [ -z "$content" ]; then
+        return 0
+    fi
+
+    # Fast path: regular file already matches source content (zero forks, zero writes)
+    if [ -f "$DST_FILE" ] && [ ! -L "$DST_FILE" ]; then
+        local existing=""
+        IFS= read -r -d '' existing < "$DST_FILE" || true
+        if [ "$content" = "$existing" ]; then
+            LAST_STATE="synced"
+            return 0
+        fi
+    fi
+
+    mkdir -p "$DST_DIR"
+    local tmp=""
+    tmp="$(mktemp "${DST_DIR}/.DevToolsActivePort.XXXXXX")"
+    chmod 600 "$tmp"
+    printf '%s' "$content" > "$tmp"
+    mv -f "$tmp" "$DST_FILE"
+    LAST_STATE="synced"
+    local port="${content%%$'\n'*}"
+    echo "Synced $DST_FILE (port ${port})"
+}
+
+main() {
+    local watch_mode=false
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --watch)
+                watch_mode=true
+                shift
+                ;;
+            -h|--help)
+                echo "Usage: $(basename "$0") [--watch]"
+                exit 0
+                ;;
+            *)
+                echo "Unknown option: $1" >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    local src=""
+    src="$(resolve_src || true)"
+
+    if [ "$watch_mode" = false ]; then
+        if [ -n "$src" ]; then
+            sync_once "$src"
+        fi
+        exit 0
+    fi
+
+    trap 'exit 0' TERM INT
+    while true; do
+        if [ -z "$src" ]; then
+            src="$(resolve_src || true)"
+        fi
+        if [ -n "$src" ]; then
+            sync_once "$src"
+        fi
+        sleep "$POLL_INTERVAL"
+    done
+}
+
+main "$@"
+EOF
+        then
+            chmod +x "$CHROME_SYNC_BIN"
+            log_success "wsl-sync-chrome-devtools installed to $CHROME_SYNC_BIN"
+        else
+            log_error "Failed to install wsl-sync-chrome-devtools"
+            FAILED_PACKAGES+=("wsl-sync-chrome-devtools (WSL)")
+        fi
+    fi
+
+    if [ -x "$CHROME_SYNC_BIN" ]; then
+        mkdir -p "$(dirname "$CHROME_SYNC_UNIT")"
+        if [ ! -f "$CHROME_SYNC_UNIT" ]; then
+            if cat > "$CHROME_SYNC_UNIT" <<EOF
+[Unit]
+Description=Sync Windows Chrome DevToolsActivePort for WSL browser automation
+
+[Service]
+Type=simple
+ExecStart=${CHROME_SYNC_BIN} --watch
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=32M
+
+[Install]
+WantedBy=default.target
+EOF
+            then
+                log_success "Installed systemd user unit $CHROME_SYNC_UNIT"
+            else
+                log_warning "Could not write systemd user unit $CHROME_SYNC_UNIT"
+            fi
+        fi
+
+        # Run an immediate one-shot sync
+        "$CHROME_SYNC_BIN" || true
+
+        # Enable and start the background sync service when systemd user session is running
+        if command_exists systemctl && systemctl --user is-system-running &>/dev/null; then
+            if systemctl --user daemon-reload && systemctl --user enable --now wsl-chrome-devtools-sync.service; then
+                log_success "wsl-chrome-devtools-sync.service enabled and running"
+            else
+                log_warning "Could not enable wsl-chrome-devtools-sync.service"
+            fi
+        else
+            log_info "systemd user session not active; run 'wsl-sync-chrome-devtools' manually or enable systemd in /etc/wsl.conf"
+        fi
+    fi
+fi
+
+# ============================================================================
 # Summary
 # ============================================================================
 echo ""
@@ -292,6 +499,7 @@ command_exists fzf && echo "  - fzf $(fzf --version 2>/dev/null || echo '')"
 font_installed && echo "  - JetBrainsMono Nerd Font"
 if [ "$WSL_MODE" = true ]; then
     command_exists xdg-open && echo "  - xdg-open ($(command -v xdg-open))"
+    command_exists wsl-sync-chrome-devtools && echo "  - wsl-sync-chrome-devtools ($(command -v wsl-sync-chrome-devtools))"
 fi
 echo ""
 echo "Next steps:"
@@ -299,6 +507,9 @@ if [ "$WSL_MODE" = true ]; then
     echo "  - On Windows (for Windows Terminal), install JetBrainsMono Nerd Font:"
     echo "      winget install DEVCOM.JetBrainsMonoNerdFont"
     echo "  - Set your Windows Terminal Ubuntu profile font to 'JetBrainsMono Nerd Font'"
+    echo "  - For agent browser automation (/browser) with Windows Chrome:"
+    echo "      1. Enable networkingMode=mirrored in %USERPROFILE%\\.wslconfig"
+    echo "      2. In Chrome, open chrome://inspect/#remote-debugging and enable remote debugging"
 else
     echo "  - Set your terminal font to 'JetBrainsMono Nerd Font' or 'JetBrainsMono NF'"
 fi

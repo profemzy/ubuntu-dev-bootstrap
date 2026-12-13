@@ -299,6 +299,7 @@ WSL support is optional and works via auto-detection, interactive prompt, or exp
 - Skips the Linux desktop Zed GPU config (`configure-zed.sh`) automatically.
 - Installs `fontconfig` and `xz-utils` if missing on minimal WSL Ubuntu images before installing Nerd Fonts, and reminds you to install `JetBrainsMono Nerd Font` on Windows (`winget install DEVCOM.JetBrainsMonoNerdFont`) for Windows Terminal.
 - Installs a WSL `xdg-open` wrapper in `~/.local/bin/xdg-open` (when `xdg-open` is not already installed) that opens URLs and files in Windows via `wslview`, PowerShell `Start-Process`, or `explorer.exe` so browser-based CLI logins (`glab`, `gh`, `az`, etc.) work automatically.
+- Installs `wsl-sync-chrome-devtools` (`~/.local/bin/wsl-sync-chrome-devtools`) and enables `wsl-chrome-devtools-sync.service` (systemd user unit) to keep Windows Chrome's `DevToolsActivePort` synced as a regular file (`600`) in `~/.config/google-chrome/DevToolsActivePort` for agent `/browser` automation (with `networkingMode=mirrored` in `.wslconfig` and `chrome://inspect/#remote-debugging` enabled).
 - Recognizes Docker Desktop WSL2 integration if already available, and falls back from `systemctl` to `service docker start` when systemd is not enabled in `/etc/wsl.conf`.
 - Prints WSL-specific next steps (`wsl --shutdown` to apply default shell and `docker` group changes).
 
