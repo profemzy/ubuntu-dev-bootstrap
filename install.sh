@@ -33,6 +33,7 @@ DOTFILES_SET=false
 WSL_MODE=false
 WSL_SET=false
 WSL_DETECTED=false
+USE_ZSH=false
 NON_INTERACTIVE=false
 DRY_RUN=false
 VERBOSE=false
@@ -88,13 +89,14 @@ OPTIONS:
     -s, --skip COMP           Skip component(s). Can be used multiple times or comma-separated
     --wsl                     Enable WSL-specific setup (auto-detected on WSL)
     --no-wsl                  Disable WSL-specific setup even if running in WSL
+    --zsh                     Install Zsh and make it the default shell, instead of Bash
     -n, --non-interactive     Skip all prompts, use defaults
     --dry-run                 Preview what would be installed
     -v, --verbose             Show detailed output
     -h, --help                Show this help message
 
 PROFILES:
-    minimal     Shell tools, mise, stow, dotfiles, default shell (base layer)
+    minimal     Shell tools, mise, stow, dotfiles (base layer)
     frontend    minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, Antigravity CLI (agy)
     devops      minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs, Claude Code, agy
     full        frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config
@@ -169,6 +171,10 @@ parse_args() {
                     SKIP_COMPONENTS+=("$comp")
                 done
                 shift 2
+                ;;
+            --zsh)
+                USE_ZSH=true
+                shift
                 ;;
             --wsl)
                 WSL_MODE=true
@@ -257,7 +263,7 @@ prompt_profile() {
     echo ""
     echo "Select an installation profile:"
     echo ""
-    echo "  1) minimal     - Shell tools, mise, stow, dotfiles, default shell (base layer)"
+    echo "  1) minimal     - Shell tools, mise, stow, dotfiles (base layer)"
     echo "  2) frontend    - minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, agy"
     echo "  3) devops      - minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs, Claude Code, agy"
     echo "  4) full        - frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config"
@@ -376,6 +382,10 @@ run_installer() {
         installer_args+=("--no-wsl")
     fi
 
+    if [ "$USE_ZSH" = true ]; then
+        installer_args+=("--zsh")
+    fi
+
     if [ "$NON_INTERACTIVE" = true ]; then
         installer_args+=("--non-interactive")
     fi
@@ -397,7 +407,7 @@ run_installer() {
         echo "Components that would be installed for '$PROFILE' profile:"
         case "$PROFILE" in
             minimal)
-                echo "  - zsh, shelltools, stow, mise, dotfiles, shell"
+                echo "  - shelltools, stow, mise, dotfiles"
                 ;;
             frontend)
                 echo "  - minimal + nodejs, tmux, lazygit, lazyvim, claude, agy"
@@ -411,6 +421,7 @@ run_installer() {
                 echo "  - frontend + devops + ruby, rust, golang, uv, fastfetch, zed"
                 ;;
         esac
+        [ "$USE_ZSH" = false ] || echo "  - zsh, as the default shell"
         return 0
     fi
 
@@ -446,12 +457,12 @@ print_next_steps() {
     echo "Next steps:"
     if [ "$WSL_MODE" = true ]; then
         echo "  1. Restart WSL from Windows PowerShell ('wsl --shutdown') and reopen Ubuntu"
-        echo "     so default shell and Docker group changes take effect"
+        echo "     so Docker group and shell changes take effect"
         echo "  2. Install JetBrainsMono Nerd Font on Windows for Windows Terminal:"
         echo "     winget install DEVCOM.JetBrainsMonoNerdFont"
         echo "  3. Configure cloud CLI authentication (use --no-launch-browser / --use-device-code if needed):"
     else
-        echo "  1. Log out and log back in for shell changes to take effect"
+        echo "  1. Log out and log back in for all changes to take effect"
         echo "  2. Configure cloud CLI authentication:"
     fi
     echo "     - AWS:        aws configure"

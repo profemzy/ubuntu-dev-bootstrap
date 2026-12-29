@@ -40,12 +40,16 @@ Built-in profiles for different developer needs:
 
 | Profile | Description | Components |
 |---------|-------------|------------|
-| `minimal` | Base layer | zsh, shelltools (starship, zoxide, fzf, fonts), mise, stow, dotfiles, default shell |
+| `minimal` | Base layer | shelltools (starship, zoxide, fzf, fonts), mise, stow, dotfiles |
 | `frontend` | Web development | minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, Antigravity CLI (`agy`) |
 | `devops` | Infrastructure | minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs (`gh`, `glab`), k9s, argocd, flux, Claude Code, `agy` |
 | `full` | Complete toolkit | frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config |
 
 **Default profile:** `full`
+
+**Shell:** Bash, which comes with Ubuntu, stays the default, because scripts and AI agents usually expect it.
+Add `--zsh` to install Zsh and make it the default.
+A shell that you already changed is left alone.
 
 ### Examples
 
@@ -74,6 +78,9 @@ Built-in profiles for different developer needs:
 # Preview frontend profile
 ./install-all.sh --profile frontend --dry-run
 
+# Use Zsh instead of Bash
+./install-all.sh --profile devops --zsh
+
 # Skip specific components beyond profile
 ./install-all.sh --profile full --skip docker,ruby
 ```
@@ -91,6 +98,7 @@ OPTIONS:
     -s, --skip COMP           Skip component(s). Can be used multiple times or comma-separated
     --wsl                     Enable WSL-specific setup (auto-detected on WSL)
     --no-wsl                  Disable WSL-specific setup even if running in WSL
+    --zsh                     Install Zsh and make it the default shell, instead of Bash
     -n, --non-interactive     Skip all prompts, use defaults
     --dry-run                 Preview what would be installed
     -v, --verbose             Show detailed output
@@ -107,6 +115,7 @@ OPTIONS:
     -d, --dotfiles-url URL    Custom dotfiles repository URL (HTTPS)
     --wsl                     Enable WSL-specific setup (auto-detected on WSL)
     --no-wsl                  Disable WSL-specific setup even if running in WSL
+    --zsh                     Install Zsh and make it the default shell, instead of Bash
     -n, --non-interactive     Skip all prompts, use defaults
     -s, --skip COMP           Skip component(s). Can be used multiple times
     --dry-run                 Preview what would be installed
@@ -114,7 +123,7 @@ OPTIONS:
     -h, --help                Show help message
 
 AVAILABLE COMPONENTS (for --skip):
-    zsh         Zsh shell
+    zsh         Zsh shell (only with --zsh)
     shelltools  Shell tools (starship, zoxide, fzf, nerd fonts)
     fastfetch   Fastfetch system info tool
     uv          Python uv package manager
@@ -134,13 +143,13 @@ AVAILABLE COMPONENTS (for --skip):
     claude      Claude Code CLI
     agy         Google Antigravity CLI
     zed         Configure Zed to allow emulated GPUs
-    shell       Set Zsh as default shell
+    shell       Set Zsh as default shell (only with --zsh)
 ```
 
 ## What's Included
 
 ### Shell & Tools
-- **Zsh** - Z shell with modern features
+- **Bash** - The shell of Ubuntu. **Zsh** is optional, with `--zsh`
 - **tmux** - Terminal multiplexer
 - **starship** - Cross-shell prompt, started from your `.bashrc` and `.zshrc` like zoxide, fzf and direnv
 - **zoxide** - Smart directory jumper
@@ -275,7 +284,7 @@ flux check --pre                # Check prerequisites
 flux bootstrap github           # Bootstrap on cluster
 ```
 
-**Important:** Log out and log back in for shell and Docker group changes to take effect (or restart WSL via `wsl --shutdown` in Windows PowerShell).
+**Important:** Log out and log back in for Docker group and shell changes to take effect (or restart WSL via `wsl --shutdown` in Windows PowerShell).
 
 ## WSL2 (Ubuntu on Windows)
 
@@ -301,7 +310,7 @@ WSL support is optional and works via auto-detection, interactive prompt, or exp
 - Installs a WSL `xdg-open` wrapper in `~/.local/bin/xdg-open` (when `xdg-open` is not already installed) that opens URLs and files in Windows via `wslview`, PowerShell `Start-Process`, or `explorer.exe` so browser-based CLI logins (`glab`, `gh`, `az`, etc.) work automatically.
 - Installs `wsl-sync-chrome-devtools` (`~/.local/bin/wsl-sync-chrome-devtools`) and enables `wsl-chrome-devtools-sync.service` (systemd user unit) to keep Windows Chrome's `DevToolsActivePort` synced as a regular file (`600`) in `~/.config/google-chrome/DevToolsActivePort` for agent `/browser` automation (with `networkingMode=mirrored` in `.wslconfig` and `chrome://inspect/#remote-debugging` enabled).
 - Recognizes Docker Desktop WSL2 integration if already available, and falls back from `systemctl` to `service docker start` when systemd is not enabled in `/etc/wsl.conf`.
-- Prints WSL-specific next steps (`wsl --shutdown` to apply default shell and `docker` group changes).
+- Prints WSL-specific next steps (`wsl --shutdown` to apply `docker` group and shell changes).
 
 ## Version Management with mise
 

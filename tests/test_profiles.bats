@@ -14,15 +14,44 @@ load 'test_helper'
     [[ "$output" =~ "full" ]]
 }
 
-@test "profiles: minimal profile includes base components, dotfiles, and shell" {
+@test "profiles: minimal profile includes base components and dotfiles, and keeps Bash" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
-    assert_component_included "$output" "Zsh" "minimal"
     assert_component_included "$output" "Shell tools (starship, zoxide, fzf, fonts)" "minimal"
     assert_component_included "$output" "mise (version manager)" "minimal"
     assert_component_included "$output" "stow" "minimal"
     assert_component_included "$output" "Dotfiles" "minimal"
-    assert_component_included "$output" "Set default shell" "minimal"
+    [[ "$output" != *"./install-zsh.sh"* ]]
+    [[ "$output" != *"./set-shell.sh"* ]]
+}
+
+@test "profiles: every profile keeps Bash, unless --zsh is given" {
+    setup_isolated_env
+    make_stub getent 'echo "user:x:1000:1000::/home/user:/bin/bash"'
+    local profile
+    for profile in minimal frontend devops full; do
+        run ./install-all.sh --profile "$profile" --dry-run
+        [ "$status" -eq 0 ]
+        [ "$(grep -c 'Not chosen (add --zsh' <<< "$output")" -eq 2 ]
+        [[ "$output" != *"./set-shell.sh"* ]]
+        run ./install-all.sh --profile "$profile" --zsh --dry-run
+        [ "$status" -eq 0 ]
+        [[ "$output" != *"Not chosen"* ]]
+        [[ "$output" == *"./set-shell.sh"* ]]
+    done
+    # Zsh next to Bash.
+    run ./install-all.sh --zsh --skip shell --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"./set-shell.sh"* ]]
+}
+
+@test "profiles: install.sh forwards --zsh, and only when it is given" {
+    run ./install.sh --profile minimal --dry-run --non-interactive
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"zsh"* ]]
+    run ./install.sh --profile minimal --zsh --dry-run --non-interactive
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"--zsh"* ]]
 }
 
 @test "profiles: minimal profile excludes nodejs, docker, and devops" {
@@ -62,13 +91,13 @@ load 'test_helper'
 }
 
 @test "profiles: full profile includes all components" {
-    run ./install-all.sh --profile full --dry-run
+    run ./install-all.sh --profile full --zsh --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" != *"Not included in 'full' profile"* ]]
 }
 
 @test "profiles: --skip works with profile filtering" {
-    run ./install-all.sh --profile minimal --skip zsh --dry-run
+    run ./install-all.sh --profile minimal --zsh --skip zsh --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" =~ "Skipped by user (--skip zsh)" ]]
 }
@@ -199,7 +228,7 @@ load 'test_helper'
     make_stub getent 'echo "user:x:1000:1000::/home/user:/bin/bash"'
     make_stub zsh 'exit 0'
 
-    run ./install-all.sh --profile minimal --non-interactive --dry-run
+    run ./install-all.sh --profile minimal --zsh --non-interactive --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" =~ "./set-shell.sh --non-interactive" ]]
 }
