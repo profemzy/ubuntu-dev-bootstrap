@@ -153,9 +153,77 @@ mise_shells() {
     [ ! -f "$HOME/.zshrc" ] || shell_block "$HOME/.zshrc" zsh
 }
 
+# Tools that do nothing until the shell starts them, in the order they need: zoxide wants to be the last.
+SHELL_TOOLS=(starship direnv fzf zoxide)
+TOOLS_BEGIN='# >>> ubuntu-dev-bootstrap tools >>>'
+TOOLS_END='# <<< ubuntu-dev-bootstrap tools <<<'
+
+shell_tool_pattern() { # <tool>: what its start looks like, whoever wrote it
+    case "$1" in
+        starship|zoxide) echo "$1 init" ;;
+        direnv) echo "direnv hook" ;;
+        fzf) echo 'fzf --(bash|zsh)|fzf[^ ]*/(key-bindings|completion)\.|\.fzf\.(bash|zsh)' ;;
+    esac
+}
+
+shell_tool_line() { # <tool> <shell>
+    local start
+    case "$1" in
+        starship|zoxide) start="$1 init $2" ;;
+        direnv) start="direnv hook $2" ;;
+        fzf) start="fzf --$2" ;;
+    esac
+    # shellcheck disable=SC2016  # the shell that reads the file expands it
+    printf '[ "$TERM" = dumb ] || ! command -v %s >/dev/null 2>&1 || eval "$(%s)"\n' "$1" "$start"
+}
+
+# The startup files that this project may change: those that exist, and are not part of someone's dotfiles.
+own_startup_files() { # prints "<shell> <file>"
+    local shell
+    for shell in bash zsh; do
+        [ ! -f "$HOME/.${shell}rc" ] || [ -L "$HOME/.${shell}rc" ] || echo "$shell $HOME/.${shell}rc"
+    done
+}
+
+# A line that the user turned into a comment counts as well, so that it stays off.
+shell_tools_ready() { # <tool>
+    local shell file
+    while read -r shell file; do
+        grep -Eq "$(shell_tool_pattern "$1")" "$file" || return 1
+    done < <(own_startup_files)
+}
+
+# All tools share one block. Its lines are kept as they are, and the new one goes to its place among them.
+shell_tools_add() { # <tool>...
+    local shell file tool line block
+    while read -r shell file; do
+        block=""
+        for tool in "${SHELL_TOOLS[@]}"; do
+            line="$(sed -n "/^$TOOLS_BEGIN\$/,/^$TOOLS_END\$/p" "$file" | grep -E "$(shell_tool_pattern "$tool")")"
+            if [ -z "$line" ] && [[ " $* " == *" $tool "* ]] && ! grep -Eq "$(shell_tool_pattern "$tool")" "$file"; then
+                line="$(shell_tool_line "$tool" "$shell")"
+                echo "Added $tool to $file"
+            fi
+            [ -z "$line" ] || block+="$line"$'\n'
+        done
+        [ -n "$block" ] || continue
+        {
+            sed "/^$TOOLS_BEGIN\$/,/^$TOOLS_END\$/d" "$file"
+            printf '%s\n# Put a # in front of a line to turn it off.\n%s%s\n' "$TOOLS_BEGIN" "$block" "$TOOLS_END"
+        } | write_file "$file" "$(stat -c %a "$file")"
+    done < <(own_startup_files)
+}
+
 # Zsh does not read /etc/profile.d, so a new Zsh user needs a file that does.
 zsh_startup() {
+    local tool started
+    local -a tools=()
     shell_block "$HOME/.zshrc" zsh
+    started="$(sed -n "/^$TOOLS_BEGIN\$/,/^$TOOLS_END\$/p" "$HOME/.bashrc" 2>/dev/null)"
+    for tool in "${SHELL_TOOLS[@]}"; do
+        ! grep -Eq "$(shell_tool_pattern "$tool")" <<< "$started" || tools+=("$tool")
+    done
+    [ ${#tools[@]} -eq 0 ] || shell_tools_add "${tools[@]}"
 }
 
 rust_toolchain() {

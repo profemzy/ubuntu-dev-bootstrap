@@ -23,7 +23,7 @@ only_wsl() { is_wsl_env || [ "$WSL_MODE" = true ] || { STATE=skip PROBLEM="Only 
 
 # ---------------------------------------------------------------------------- mise
 
-MISE_PROFILE=/etc/profile.d/ubuntu-dev-bootstrap.sh
+MISE_PROFILE="${BOOTSTRAP_MISE_PROFILE:-/etc/profile.d/ubuntu-dev-bootstrap.sh}"     # tests replace it
 
 mise_is_recent() { version_at_least "${VERSION:-0}" "$MISE_MINIMUM"; }
 
@@ -85,6 +85,17 @@ probe_rust() {
 install_rust() {
     if ! have rustup; then apt_update && apt_install rustup || return 1; fi
     user_do rust_toolchain
+}
+
+# ---------------------------------------------------------------------------- Google Cloud
+
+# kubectl cannot sign in to Google clusters without the plugin.
+probe_gcloud() {
+    probe_item gcloud "$PROVE"
+    [ "$STATE" = installed ] && [ "$MODE" != update ] || return 0
+    ! have gke-gcloud-auth-plugin || return 0
+    if [ "$ORIGIN" = package ]; then STATE=missing
+    else PROBLEM="For Google clusters, kubectl also needs: gcloud components install gke-gcloud-auth-plugin"; fi
 }
 
 # ---------------------------------------------------------------------------- fzf
@@ -261,29 +272,45 @@ install_git_identity() {
     user_do git_fill "${IDENTITY[@]}"
 }
 
-# windows_credential_manager: sets GCM to the program of Git for Windows, or PROBLEM to the reason why not.
-windows_credential_manager() {
-    local mount windows="" key folder
-    local -a folders=()
-    GCM=""
+# windows_drive: sets WINDOWS to where the Windows drive is mounted, or PROBLEM to the reason why not.
+windows_drive() {
+    local mount
+    WINDOWS=""
     if ! grep -qsx enabled "$BINFMT"/WSLInterop "$BINFMT"/WSLInterop-late; then
         PROBLEM="Linux cannot start Windows programs here, because WSL interop is off"
         return 1
     fi
     while read -r _ mount _; do
         mount="$(printf '%b' "$mount")"     # spaces are written as \040
-        if [ -f "$mount/Windows/System32/reg.exe" ]; then windows="$mount"; break; fi
+        if [ -f "$mount/Windows/System32/reg.exe" ]; then WINDOWS="$mount"; return 0; fi
     done < "$MOUNTS"
-    if [ -z "$windows" ]; then PROBLEM="The Windows drive is not mounted here"; return 1; fi
+    PROBLEM="The Windows drive is not mounted here"
+    return 1
+}
+
+# registry_text <key> [value]: prints a text value of the Windows registry. Without a name, the default one.
+registry_text() {
+    local -a value=(/ve)
+    [ $# -lt 2 ] || value=(/v "$2")
+    user_run timeout 20 "$WINDOWS/Windows/System32/reg.exe" query "$1" "${value[@]}" 2>/dev/null </dev/null \
+        | tr -d '\r' | sed -nE 's/^ .* REG_(EXPAND_)?SZ +//p' | head -1
+}
+
+linux_path() { [ -z "$1" ] || user_run wslpath -u "$1" 2>/dev/null </dev/null; }
+
+# windows_credential_manager: sets GCM to the program of Git for Windows, or PROBLEM to the reason why not.
+windows_credential_manager() {
+    local WINDOWS key folder
+    local -a folders=()
+    GCM=""
+    windows_drive || return 1
 
     # Git for Windows records where it is, for this person or for everyone.
     for key in HKCU HKLM; do
-        folder="$(user_run timeout 20 "$windows/Windows/System32/reg.exe" query "$key\\SOFTWARE\\GitForWindows" /v InstallPath 2>/dev/null </dev/null \
-            | tr -d '\r' | sed -nE 's/^ *InstallPath +REG_SZ +//p')"
-        [ -z "$folder" ] || folder="$(user_run wslpath -u "$folder" 2>/dev/null </dev/null)"
+        folder="$(linux_path "$(registry_text "$key\\SOFTWARE\\GitForWindows" InstallPath)")"
         [ -z "$folder" ] || folders+=("$folder")
     done
-    folders+=("$windows/Program Files/Git" "$windows/Program Files (x86)/Git Credential Manager")
+    folders+=("$WINDOWS/Program Files/Git" "$WINDOWS/Program Files (x86)/Git Credential Manager")
     for folder in "${folders[@]}"; do
         [ -d "$folder" ] || continue
         # The place inside that folder depends on the version and the processor. Since version 2.56, Git for Windows
@@ -363,6 +390,57 @@ probe_wsl_open() {
     ! have xdg-open || STATE=installed
 }
 install_wsl_open() { user_do write_file "$TARGET_HOME/.local/bin/xdg-open" 755 < "$LIB_DIR/assets/xdg-open"; }
+
+# windows_vscode: sets CODE to the command of VS Code on Windows, or PROBLEM to the reason why not.
+windows_vscode() {
+    local WINDOWS key program file
+    local -a files=()
+    CODE=""
+    windows_drive || return 1
+
+    # VS Code records how to open a file with it, for this person or for everyone: "C:\...\Code.exe" "%1"
+    for key in HKCU HKLM; do
+        program="$(registry_text "$key\\Software\\Classes\\Applications\\Code.exe\\shell\\open\\command")"
+        program="${program#\"}"
+        program="$(linux_path "${program%%\"*}")"
+        [ -z "$program" ] || files+=("$(dirname "$program")/bin/code")
+    done
+    files+=("$WINDOWS/Program Files/Microsoft VS Code/bin/code")
+    for file in "${files[@]}"; do
+        if [ -f "$file" ]; then CODE="$file"; return 0; fi
+    done
+    PROBLEM="VS Code was not found on Windows"
+    return 1
+}
+
+VSCODE_COMMAND=.local/bin/code
+
+# A VS Code for Linux is left alone. Its command has the same name.
+probe_vscode_command() {
+    local CODE target
+    ORIGIN=setup
+    only_wsl || return 0
+    target="$(user_run sed -n 's/^# Opens: //p' "$TARGET_HOME/$VSCODE_COMMAND" 2>/dev/null)"
+    if [ -n "$target" ]; then
+        [ ! -f "$target" ] || { STATE=installed; return 0; }
+    elif have code; then
+        STATE=installed
+        return 0
+    fi
+    windows_vscode || STATE=skip
+}
+install_vscode_command() {
+    local CODE PROBLEM=""
+    windows_vscode || { reason "$PROBLEM"; return 1; }
+    {
+        printf '#!/usr/bin/env bash\n# Written by ubuntu-dev-bootstrap: starts VS Code on Windows from Linux.\n# Opens: %s\n' "$CODE"
+        printf 'windows=%q\n' "$CODE"
+        cat "$LIB_DIR/assets/code"
+    } | user_do write_file "$TARGET_HOME/$VSCODE_COMMAND" 755 || return 1
+    # VS Code needs its own extension to work inside Linux. It belongs to VS Code on Windows.
+    user_run timeout 120 "$CODE" --install-extension ms-vscode-remote.remote-wsl </dev/null \
+        || reason "The WSL extension of VS Code could not be installed. Install it in VS Code, under Extensions"
+}
 
 probe_chrome_link() {
     ORIGIN=setup

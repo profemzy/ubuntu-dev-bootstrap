@@ -88,5 +88,10 @@ Programs of Windows, below `/mnt/`, never count as installed.
 
 - `chrome-link` lets programs in WSL reach the Chrome of Windows, for agents that use a browser. It needs mirrored networking and remote debugging in Chrome. Any program of that user can then control the signed-in browser, so only install it when the user asks.
 - `docker-engine` adds the user to the `docker` group, which is as powerful as root. It is skipped when Docker Desktop is connected to this distribution.
+- `gcloud` comes with `gke-gcloud-auth-plugin`, which `kubectl` needs for Google clusters. A `gcloud` that was installed in another way is left alone, and the message names the command that adds the plugin.
 - `git-credentials` uses the credential manager of Git for Windows. It is skipped outside WSL, or when Git for Windows is not found.
+- `starship`, `direnv`, `fzf` and `zoxide` do nothing until a shell starts them. They get a line in one marked block of `~/.bashrc` and `~/.zshrc`, when those files exist.
+  A tool that the user already starts there is left alone, and so is a line that was turned into a comment, a file that is a link, and a tool that did not come from mise.
+  `--check` reports a tool without its line as `missing`.
+- `vscode-command` writes `~/.local/bin/code`, which opens Linux folders in VS Code on Windows, and adds the WSL extension to VS Code there. It is skipped outside WSL, or when VS Code is not found on Windows. Another `code` command is left alone.
 - `agent-sandbox` installs what Claude Code and others use to limit commands. The message says so when the system does not let normal users create sandboxes.

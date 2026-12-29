@@ -296,8 +296,15 @@ probe() {
     local custom="probe_${1//-/_}"
     STATE=missing VERSION="" ORIGIN="" PROBLEM=""
     if declare -F "$custom" >/dev/null; then "$custom"; else probe_item "$1" "$PROVE"; fi
+    # Without its line in the shell's startup file, the tool is there but does nothing.
+    if [ "$STATE" = installed ] && [ "$ORIGIN" = mise ] && [ "$MODE" != update ] && is_shell_tool "$1"; then
+        user_do shell_tools_ready "$1" >/dev/null 2>&1 || STATE=missing
+    fi
     return 0
 }
+
+# Tools that a shell has to start. Only those installed with mise are touched: with others, that is up to the user.
+is_shell_tool() { case "$1" in fzf|zoxide|starship|direnv) return 0 ;; *) return 1 ;; esac; }
 
 probe_item() { # <id> [prove]
     local id="$1" prove="${2:-}" name output line packages
@@ -517,6 +524,12 @@ install_item() { # <id>: runs in a subshell, with its output in the log
             key="${ITEM_SOURCE[$id]%@*}" version="${ITEM_SOURCE[$id]##*@}"
             version="${version/\{node\}/$NODE_VERSION}" version="${version/\{python\}/$PYTHON_VERSION}"
             version="${version/\{ruby\}/$RUBY_VERSION}"
+            if is_shell_tool "$id"; then
+                [ "$MODE" = update ] || probe_item "$id"
+                [ "$STATE:$ORIGIN:$MODE" = installed:mise:install ] || user_do mise_install "$key" "$version" "linux-$ARCH" || return 1
+                [ "$MODE" = update ] || user_do shell_tools_add "$id"
+                return
+            fi
             user_do mise_install "$key" "$version" "linux-$ARCH"
             ;;
     esac

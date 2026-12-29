@@ -22,6 +22,7 @@ NON_INTERACTIVE=false
 WSL_MODE=false
 WSL_SET=false
 WSL_DETECTED=false
+USE_ZSH=false
 PROFILE="full"
 DOTFILES_URL="https://github.com/profemzy/dotfiles.git"
 
@@ -31,10 +32,10 @@ declare -a SKIP_COMPONENTS=()
 # Profile definitions (components included in each profile)
 # Each profile is a set of component IDs from AVAILABLE_COMPONENTS
 declare -A PROFILE_COMPONENTS
-PROFILE_COMPONENTS["minimal"]="zsh shelltools stow mise dotfiles shell"
-PROFILE_COMPONENTS["frontend"]="zsh shelltools stow mise nodejs dotfiles tmux lazygit lazyvim claude agy shell"
-PROFILE_COMPONENTS["devops"]="zsh shelltools stow mise docker devops dotfiles lazygit lazydocker claude agy shell"
-PROFILE_COMPONENTS["full"]="zsh shelltools fastfetch uv rust golang mise nodejs ruby docker stow dotfiles tmux lazyvim devops lazygit lazydocker claude agy zed shell"
+PROFILE_COMPONENTS["minimal"]="shelltools stow mise dotfiles"
+PROFILE_COMPONENTS["frontend"]="shelltools stow mise nodejs dotfiles tmux lazygit lazyvim claude agy"
+PROFILE_COMPONENTS["devops"]="shelltools stow mise docker devops dotfiles lazygit lazydocker claude agy"
+PROFILE_COMPONENTS["full"]="shelltools fastfetch uv rust golang mise nodejs ruby docker stow dotfiles tmux lazyvim devops lazygit lazydocker claude agy zed"
 
 # Track what would be/was installed
 declare -a WILL_INSTALL=()
@@ -83,6 +84,7 @@ OPTIONS:
     -d, --dotfiles-url URL    Custom dotfiles repository URL
     --wsl                     Enable WSL-specific setup (auto-detected on WSL)
     --no-wsl                  Disable WSL-specific setup even if running in WSL
+    --zsh                     Install Zsh and make it the default shell, instead of Bash
     -n, --non-interactive     Skip all prompts, use defaults
     -s, --skip COMP           Skip component(s). Can be used multiple times or comma-separated
     --dry-run                 Show what would be installed without making changes
@@ -90,13 +92,13 @@ OPTIONS:
     -h, --help                Show this help message
 
 PROFILES:
-    minimal     Shell tools, mise, stow, dotfiles, default shell (base layer)
+    minimal     Shell tools, mise, stow, dotfiles (base layer)
     frontend    minimal + Node.js, tmux, Lazygit, LazyVim, Claude Code, Antigravity CLI (agy)
     devops      minimal + Docker, Lazygit, Lazydocker, kubectl, helm, terraform, cloud/Git CLIs, Claude Code, agy
     full        frontend + devops + Ruby, Rust, Go, uv, fastfetch, Zed config (default)
 
 AVAILABLE COMPONENTS (for --skip):
-    zsh         Zsh shell
+    zsh         Zsh shell (only with --zsh)
     shelltools  Shell tools (starship, zoxide, fzf, nerd fonts)
     fastfetch   Fastfetch system info tool
     uv          Python uv package manager
@@ -116,7 +118,7 @@ AVAILABLE COMPONENTS (for --skip):
     claude      Claude Code CLI
     agy         Google Antigravity CLI
     zed         Configure Zed to allow emulated GPUs
-    shell       Set Zsh as default shell
+    shell       Set Zsh as default shell (only with --zsh)
 
 EXAMPLES:
     $(basename "$0")                          # Run full installation
@@ -207,6 +209,10 @@ parse_args() {
                 fi
                 DOTFILES_URL="$2"
                 shift 2
+                ;;
+            --zsh)
+                USE_ZSH=true
+                shift
                 ;;
             --wsl)
                 WSL_MODE=true
@@ -402,8 +408,16 @@ run_if_needed() {
 
     log_step "$step_num" "$step_name..."
 
+    # Bash comes with Ubuntu and stays the default. Zsh is a choice, whatever the profile.
+    if [[ "$component_id" == zsh || "$component_id" == shell ]]; then
+        if [ "$USE_ZSH" = false ]; then
+            log_warning "Not chosen (add --zsh for Zsh as your shell)"
+            WILL_SKIP+=("$step_name (not chosen)")
+            echo ""
+            return 0
+        fi
     # Check if component is in the current profile
-    if ! in_profile "$component_id"; then
+    elif ! in_profile "$component_id"; then
         log_warning "Not included in '$PROFILE' profile"
         WILL_SKIP+=("$step_name (profile)")
         echo ""
@@ -577,7 +591,7 @@ main() {
             echo ""
         fi
         if [ ${#WILL_SKIP[@]} -gt 0 ]; then
-            echo -e "${GREEN}Already installed (would skip):${NC}"
+            echo -e "${GREEN}Already installed / skipped:${NC}"
             printf '  - %s\n' "${WILL_SKIP[@]}"
             echo ""
         fi
@@ -600,7 +614,7 @@ main() {
         fi
         if [ "$WSL_MODE" = true ]; then
             echo "WSL next steps:"
-            echo "  - Restart WSL from Windows PowerShell ('wsl --shutdown') and reopen Ubuntu for shell & Docker group changes."
+            echo "  - Restart WSL from Windows PowerShell ('wsl --shutdown') and reopen Ubuntu for Docker group & shell changes."
             echo "  - Install JetBrainsMono Nerd Font on Windows for Windows Terminal: winget install DEVCOM.JetBrainsMonoNerdFont"
         else
             echo "Please log out and log back in for all changes to take effect."

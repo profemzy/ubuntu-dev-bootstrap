@@ -471,6 +471,147 @@ fake_windows() {
 
 # ---------------------------------------------------------------- verification
 
+# mise, and tools installed with it: links that lead to mise, as its shims do.
+fake_mise() { # <tool>...
+    local tool
+    cat > "$TEST_BIN/mise" <<'MISE'
+#!/bin/sh
+printf '%s\n' "$(basename "$0") $*" >> "$TEST_LOG"
+case "$(basename "$0") $*" in
+    "mise which --version "*|*" --version") echo 2026.12.21 ;;
+    "mise which "*) echo "/tools/$2" ;;
+    "mise activate "*) ;;
+    *" init "*|*" hook "*|"fzf --"*) echo "STARTED=\"\$STARTED $(basename "$0")\"" ;;
+esac
+MISE
+    chmod +x "$TEST_BIN/mise"
+    export BOOTSTRAP_MISE_PROFILE="$TEST_BIN/mise"
+    for tool in "$@"; do ln -s mise "$TEST_BIN/$tool"; done
+}
+
+@test "apply: tools that a shell must start get their line, once and in the right order" {
+    setup_apply
+    fake_mise starship direnv fzf zoxide
+    printf 'export MINE=1\n' > "$HOME/.bashrc"
+    chmod 600 "$HOME/.bashrc"
+    apply --items zoxide,starship --check --events
+    [ "$(status_of starship)" = missing ]
+    apply --items zoxide,starship --events
+    [ "$status" -eq 0 ]
+    [ "$(status_of starship)" = installed ]
+    apply --items direnv,fzf --events
+    [ "$(status_of fzf)" = installed ]
+    [ "$(TERM=xterm bash --rcfile "$HOME/.bashrc" -ic 'echo "$MINE$STARTED"' 2>/dev/null)" = "1 starship direnv fzf zoxide" ]
+    [ -z "$(TERM=dumb bash --rcfile "$HOME/.bashrc" -ic 'echo "$STARTED"' 2>/dev/null)" ]
+    [ "$(stat -c %a "$HOME/.bashrc")" = 600 ]
+    # The tools were there already, so nothing was installed again.
+    ! assert_call_logged "mise lock"
+
+    before="$(cat "$HOME/.bashrc")"
+    apply --items zoxide,starship,direnv,fzf --events
+    [ "$(status_of zoxide)" = already-present ]
+    [ "$(cat "$HOME/.bashrc")" = "$before" ]
+}
+
+@test "apply: a shell tool that the user starts, or turned off, is left alone" {
+    setup_apply
+    fake_mise starship direnv
+    printf 'eval "$(starship init bash)"\n' > "$HOME/.bashrc"
+    apply --items starship --events
+    [ "$(status_of starship)" = already-present ]
+    apply --items direnv --events
+    [ "$(grep -c 'starship init' "$HOME/.bashrc")" -eq 1 ]
+    sed -i 's/^.*direnv hook/# &/' "$HOME/.bashrc"
+    before="$(cat "$HOME/.bashrc")"
+    apply --items starship,direnv --events
+    [ "$(status_of direnv)" = already-present ]
+    [ "$(cat "$HOME/.bashrc")" = "$before" ]
+
+    # A startup file that is a link belongs to someone's dotfiles.
+    mv "$HOME/.bashrc" "$HOME/dotfile"
+    : > "$HOME/dotfile"
+    ln -s dotfile "$HOME/.bashrc"
+    apply --items starship --events
+    [ "$(status_of starship)" = already-present ]
+    [ ! -s "$HOME/dotfile" ]
+}
+
+@test "apply: a new Zsh starts the same tools as Bash" {
+    setup_apply
+    fake_mise starship zoxide
+    : > "$HOME/.bashrc"
+    apply --items starship,zoxide --events
+    run bash -c '. lib/core.sh; set_user "$(id -un)"; user_do zsh_startup; user_do shell_tools_ready starship'
+    [ "$status" -eq 0 ]
+    grep -q 'starship init zsh' "$HOME/.zshrc"
+    grep -q 'zoxide init zsh' "$HOME/.zshrc"
+    ! grep -q 'direnv' "$HOME/.zshrc"
+}
+
+@test "apply: Google Cloud without its cluster sign-in is completed, or explained" {
+    setup_apply
+    make_stub gcloud 'echo "Google Cloud SDK 596.0.2"'
+    apply --items gcloud --check --events
+    [ "$(status_of gcloud)" = installed ]
+    [[ "$output" == *"components install gke-gcloud-auth-plugin"* ]]
+    # From the package, the setup can add it.
+    run bash -c '. lib/core.sh; load_items; set_user "$(id -un)"; package_of() { echo google-cloud-cli; }
+        package_version() { [ "$1" != google-cloud-cli ] || echo 596.0.2; }
+        probe gcloud; echo "$STATE"; MODE=update; probe gcloud; echo "$STATE"'
+    [ "${lines[0]}" = missing ]
+    [ "${lines[1]}" = installed ]
+}
+
+# VS Code on the Windows drive of fake_windows.
+fake_vscode() {
+    CODE_FOLDER="$drive/Users/Zoë B/VS Code"
+    mkdir -p "$CODE_FOLDER/bin"
+    printf '#!/bin/sh\nprintf "windows-code %%s\\n" "$*" >> "%s"\n' "$TEST_LOG" > "$CODE_FOLDER/bin/code"
+    chmod +x "$CODE_FOLDER/bin/code"
+    printf '#!/bin/sh\ncase "$2" in HKCU*Code.exe*) printf "\\r\\n    (Standard)    REG_SZ    \\"C:\\\\\\\\VS Code\\\\\\\\Code.exe\\" \\"%%%%1\\"\\r\\n";; esac\n' > "$drive/Windows/System32/reg.exe"
+    make_stub wslpath "[ \"\$2\" = 'C:\\VS Code\\Code.exe' ] && echo '$CODE_FOLDER/Code.exe'"
+}
+
+@test "apply: the code command opens VS Code on Windows" {
+    command -v code >/dev/null && skip "VS Code is on this computer"
+    setup_apply
+    fake_windows
+    fake_vscode
+    apply --items vscode-command --events
+    [ "$(status_of vscode-command)" = installed ]
+    assert_call_logged "windows-code --install-extension ms-vscode-remote.remote-wsl"
+    (cd "$HOME" && env -u VSCODE_IPC_HOOK_CLI "$HOME/.local/bin/code" "my folder" .)
+    assert_call_logged "windows-code my folder ."
+    apply --items vscode-command --events
+    [ "$(status_of vscode-command)" = already-present ]
+
+    # Inside a terminal of VS Code, its own command is used.
+    make_stub code ':'
+    VSCODE_IPC_HOOK_CLI=/x PATH="$HOME/.local/bin:$PATH" "$HOME/.local/bin/code" inside
+    assert_call_logged "$TEST_BIN/code inside"
+    ! assert_call_logged "windows-code inside"
+    rm "$TEST_BIN/code"
+
+    # VS Code was installed again, in another place.
+    mv "$CODE_FOLDER" "$drive/moved"
+    run "$HOME/.local/bin/code" .
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Run the setup again"* ]]
+    apply --items vscode-command --events
+    [ "$(status_of vscode-command)" = skipped ]
+    [[ "$output" == *"VS Code was not found on Windows"* ]]
+}
+
+@test "apply: another code command stays" {
+    setup_apply
+    fake_windows
+    fake_vscode
+    make_stub code ':'
+    apply --items vscode-command --events
+    [ "$(status_of vscode-command)" = already-present ]
+    [ ! -e "$HOME/.local/bin/code" ]
+}
+
 @test "apply: a tool without a published checksum is refused" {
     setup_apply
     printf '[[tools."aqua:x/y"]]\nversion = "1.0"\n[tools."aqua:x/y"."platforms.linux-x64"]\nurl = "https://example.com/y"\n' > "$HOME/lock"

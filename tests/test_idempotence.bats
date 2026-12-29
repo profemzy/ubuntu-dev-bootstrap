@@ -9,7 +9,7 @@ load 'test_helper'
     setup_isolated_env
     make_stub zsh 'exit 0'
 
-    run ./install-all.sh --dry-run --profile minimal
+    run ./install-all.sh --dry-run --profile minimal --zsh
 
     [ "$status" -eq 0 ]
     [[ "$output" =~ "Zsh..." ]]
@@ -20,10 +20,10 @@ load 'test_helper'
     setup_isolated_env
     make_stub zsh 'exit 0'
 
-    run ./install-all.sh --dry-run --profile minimal
+    run ./install-all.sh --dry-run --profile minimal --zsh
 
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "Already installed (would skip):" ]]
+    [[ "$output" =~ "Already installed / skipped:" ]]
     [[ "$output" =~ "  - Zsh" ]]
 }
 

@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q bats shellcheck jq gnupg
       - name: shellcheck
-        run: shellcheck *.sh lib/*.sh lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools tests/*.sh
+        run: shellcheck *.sh lib/*.sh lib/assets/code lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools tests/*.sh
       - name: bats
         run: bats tests/
 
@@ -109,18 +109,24 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the profile, twice
+        shell: bash
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
           PROFILE: ${{ matrix.profile }}
         run: |
           cp -r . /home/tester/bootstrap
           chown -R tester: /home/tester/bootstrap
+          # Zsh is a choice. The full profile covers it.
+          options=(--profile "$PROFILE" --non-interactive --no-wsl)
+          [ "$PROFILE" != full ] || options+=(--zsh)
           install_profile() {
             sudo -u tester --preserve-env=MISE_GITHUB_TOKEN -i env MISE_GITHUB_TOKEN="$MISE_GITHUB_TOKEN" \
-              bash bootstrap/install-all.sh --profile "$PROFILE" --non-interactive --no-wsl
+              bash bootstrap/install-all.sh "${options[@]}"
           }
           # There is no systemd in a container, so Docker cannot start here. The job "docker" covers it.
           install_profile
           install_profile | tee /tmp/second
           # Without a terminal, set-shell.sh only prints instructions, so it comes back every time.
-          ! grep 'installed successfully' /tmp/second | grep -v 'Set default shell'
+          if grep 'installed successfully' /tmp/second | grep -v 'Set default shell'; then exit 1; fi
+          if [ "$PROFILE" != full ] && command -v zsh; then echo "::error::Zsh was installed without being asked for"; exit 1; fi
+          grep 'starship init bash' /home/tester/.bashrc
