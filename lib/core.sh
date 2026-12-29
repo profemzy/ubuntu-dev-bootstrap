@@ -267,7 +267,10 @@ mise_read() {
 # Runs a program to see whether it works, with a temporary home so that it leaves nothing behind. Only mise and
 # rustup need to know where the real one is, because their programs start through them.
 probe_run() {
-    user_run timeout 30 env "HOME=$PROBE_TMP/home" "RUSTUP_HOME=$TARGET_HOME/.rustup" "CARGO_HOME=$TARGET_HOME/.cargo" \
+    # Where rustup has no settings yet, it would write them.
+    local rustup_home="$TARGET_HOME/.rustup"
+    [ -f "$rustup_home/settings.toml" ] || rustup_home="$PROBE_TMP/home/.rustup"
+    user_run timeout 30 env "HOME=$PROBE_TMP/home" "RUSTUP_HOME=$rustup_home" "CARGO_HOME=$TARGET_HOME/.cargo" \
         RUSTUP_AUTO_INSTALL=0 MISE_OFFLINE=1 "MISE_CONFIG_DIR=$TARGET_HOME/.config/mise" \
         "MISE_DATA_DIR=$TARGET_HOME/.local/share/mise" "MISE_CACHE_DIR=$PROBE_TMP/cache" "MISE_STATE_DIR=$PROBE_TMP/state" "$@" </dev/null 2>&1
 }

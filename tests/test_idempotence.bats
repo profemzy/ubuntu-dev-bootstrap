@@ -27,6 +27,16 @@ load 'test_helper'
     [[ "$output" =~ "  - Zsh" ]]
 }
 
+@test "idempotence: dry-run leaves nothing behind when rustup has no toolchain" {
+    setup_isolated_env
+    make_stub rustc 'folder="${RUSTUP_HOME:-$HOME/.rustup}"; mkdir -p "$folder"; touch "$folder/settings.toml"; exit 1'
+    before="$(find "$HOME" | sort)"
+    run ./install-all.sh --dry-run
+    [ "$status" -eq 0 ]
+    assert_call_logged "rustc --version"
+    diff <(echo "$before") <(find "$HOME" | sort)
+}
+
 @test "idempotence: profile filtering prevents redundant installs" {
     run ./install-all.sh --profile minimal --dry-run
     [ "$status" -eq 0 ]
@@ -82,7 +92,7 @@ load 'test_helper'
     setup_isolated_env
     make_stub zsh 'exit 0'
     make_stub getent 'echo "user:x:1000:1000::/home/user:/bin/bash"'
-    make_stub sudo 'exit 0'
+    make_stub sudo 'cat > /dev/null'
     make_stub chsh 'exit 99'
 
     run ./set-shell.sh --non-interactive
@@ -97,7 +107,7 @@ load 'test_helper'
     setup_isolated_env
     make_stub zsh 'exit 0'
     make_stub getent 'echo "user:x:1000:1000::/home/user:/bin/bash"'
-    make_stub sudo 'exit 0'
+    make_stub sudo 'cat > /dev/null'
     make_stub chsh 'exit 99'
 
     run bash -c 'echo | setsid ./set-shell.sh'

@@ -337,6 +337,20 @@ resolve_wsl_mode() {
     fi
 }
 
+# Without a toolchain, the rustc of rustup exists but does nothing. Where rustup has no settings yet, it would write
+# them, so then it gets a temporary folder.
+rust_installed() {
+    local folder="${RUSTUP_HOME:-$HOME/.rustup}" temporary="" status=0
+    command_exists rustc || return 1
+    if [ ! -f "$folder/settings.toml" ]; then
+        temporary="$(mktemp -d)" || return 1
+        folder="$temporary"
+    fi
+    RUSTUP_HOME="$folder" rustc --version &>/dev/null || status=1
+    [ -z "$temporary" ] || rm -rf -- "$temporary"
+    return "$status"
+}
+
 font_installed() {
     command_exists fc-list && grep -Eq '/JetBrains ?Mono(NerdFont-Regular| Regular Nerd Font Complete)\.' < <(fc-list 2>/dev/null)
 }
@@ -516,7 +530,7 @@ main() {
 
     run_if_needed "install-uv.sh" "command_exists uv" "4/21" "Python uv" "uv"
 
-    run_if_needed "install-rust.sh" "command_exists rustc && rustc --version >/dev/null" "5/21" "Rust" "rust"
+    run_if_needed "install-rust.sh" "rust_installed" "5/21" "Rust" "rust"
 
     run_if_needed "install-golang.sh" "command_exists go" "6/21" "Go" "golang"
 

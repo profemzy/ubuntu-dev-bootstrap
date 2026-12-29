@@ -111,12 +111,15 @@ RUN
 
 @test "apply: --check and --dry-run change nothing" {
     setup_apply
+    # Like rustup without a toolchain: it writes its settings even when it is only asked for its version.
+    make_stub rustc 'mkdir -p "$RUSTUP_HOME"; touch "$RUSTUP_HOME/settings.toml"; exit 1'
+    cp "$TEST_BIN/rustc" "$TEST_BIN/cargo"
     before="$(find "$HOME" | sort)"
     apply --items "$(bash ./apply.sh --list | paste -sd, -)" --check --events
     [ "$status" -eq 0 ]
     apply --items jq,node,git,lazyvim,starship-config,git-defaults --dry-run --events
     [ "$status" -eq 0 ]
-    [ "$(find "$HOME" | sort)" = "$before" ]
+    diff <(echo "$before") <(find "$HOME" | sort)
     ! assert_call_logged "sudo"
     ! assert_call_logged "apt-get"
 }
@@ -125,13 +128,18 @@ RUN
     setup_apply
     export BOOTSTRAP_FOREIGN_ROOT="$TEST_TMPDIR/mnt/"
     mkdir -p "$TEST_TMPDIR/mnt/c"
-    make_stub helm 'echo v3.0.0'
+    # This computer can have a helm of its own, so the version tells which one was found.
+    make_stub helm 'echo v0.0.777'
+    apply --items helm --check --events
+    [[ "$(done_line helm)" == *0.0.777* ]]
     mv "$TEST_BIN/helm" "$TEST_TMPDIR/mnt/c/helm"
     PATH="$TEST_TMPDIR/mnt/c:$PATH" apply --items helm --check --events
-    [ "$(status_of helm)" = missing ]
+    [ -n "$(done_line helm)" ]
+    [[ "$(done_line helm)" != *0.0.777* ]]
     ln -s "$TEST_TMPDIR/mnt/c/helm" "$TEST_BIN/helm"
     apply --items helm --check --events
-    [ "$(status_of helm)" = missing ]
+    [ -n "$(done_line helm)" ]
+    [[ "$(done_line helm)" != *0.0.777* ]]
 }
 
 @test "apply: a program that is there but does not run is not reported as installed" {
