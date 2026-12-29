@@ -806,13 +806,32 @@ is_busy() { # dpkg at work, or a step that must not be cut off
     return 1
 }
 
+send() { # <signal> <process>
+    kill "-$1" "$2" 2>/dev/null || as_root kill "-$1" "$2" 2>/dev/null
+}
+
+freeze() { # <process>: stops it and everything below it, from the top, so that nothing new starts. Prints them all
+    local child
+    send STOP "$1"
+    echo "$1"
+    for child in $(pgrep -P "$1" 2>/dev/null); do freeze "$child"; done
+}
+
+# The step is frozen first. When only the program it waits for ends, it goes on with its next command.
 stop_child() {
-    local process
+    local process busy i
     local -a family
     while kill -0 "$CHILD" 2>/dev/null; do
         if ! is_busy; then
-            mapfile -t family < <(family_of "$CHILD")
-            for process in "${family[@]}"; do kill -TERM "$process" 2>/dev/null || as_root kill -TERM "$process" 2>/dev/null; done
+            mapfile -t family < <(freeze "$CHILD")
+            # Work that must not be cut off can have started just before.
+            busy=false
+            ! is_busy || busy=true
+            for process in "${family[@]}"; do
+                [ "$busy" = true ] || send TERM "$process"
+            done
+            # From the bottom up: sudo stops our whole group when it wakes up and finds its command stopped.
+            for ((i = ${#family[@]} - 1; i >= 0; i--)); do send CONT "${family[i]}"; done
         fi
         sleep 0.2
     done

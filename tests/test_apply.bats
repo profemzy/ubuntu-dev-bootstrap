@@ -234,13 +234,27 @@ esac'
     for signal in TERM HUP INT; do
         env --default-signal=INT bash "$TEST_TMPDIR/run.sh" > "$TEST_TMPDIR/out" 2>&1 3>&- &
         pid=$!
-        for _ in $(seq 50); do pgrep -f 'sleep 41\.7' >/dev/null && break; sleep 0.1; done
+        for _ in $(seq 50); do pgrep -f '^sleep 41\.7' >/dev/null && break; sleep 0.1; done
         kill "-$signal" "$pid"
         result=0; wait "$pid" || result=$?
         [ "$result" -eq 1 ]
         [ "$(grep -c '^@@BOOTSTRAP_ITEM_DONE@@.*"failed","message":"Interrupted"' "$TEST_TMPDIR/out")" -eq 1 ]
-        ! pgrep -f 'sleep 41\.7'
+        [ "$(pgrep -fc '^sleep 41\.7')" -eq 0 ]
     done
+}
+
+@test "apply: an interrupted step does not go on with its next command" {
+    setup_apply
+    # The first program ends well before the step itself is reached, if they are stopped one by one.
+    fake_step "sleep 43.1 & first=\$!; for _ in {1..60}; do sleep 43.2 & done; wait \$first; touch '$TEST_TMPDIR/next'"
+    bash "$TEST_TMPDIR/run.sh" > "$TEST_TMPDIR/out" 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 100); do [ "$(pgrep -fc '^sleep 43\.')" -eq 61 ] && break; sleep 0.1; done
+    kill -TERM "$pid"
+    result=0; wait "$pid" || result=$?
+    [ "$result" -eq 1 ]
+    [ ! -e "$TEST_TMPDIR/next" ]
+    [ "$(pgrep -fc '^sleep 43\.')" -eq 0 ]
 }
 
 @test "apply: the run ends when nobody reads its output any more" {
@@ -406,6 +420,19 @@ fake_windows() {
     assert_call_logged "called get"
     apply --items git-credentials --events
     [ "$(status_of git-credentials)" = already-present ]
+}
+
+@test "apply: Git uses the current Credential Manager, not the stand-in in the old folder" {
+    need_git
+    setup_apply
+    fake_windows
+    root="${GCM_FOLDER%/mingw64/bin}"
+    [ "$root" != "$GCM_FOLDER" ]
+    mkdir -p "$root/ucrt64/bin"
+    cp "$GCM_FOLDER/git-credential-manager.exe" "$root/ucrt64/bin/"
+    apply --items git-credentials --events
+    [ "$(status_of git-credentials)" = installed ]
+    [[ "$(git config --global --get credential.helper)" == */ucrt64/bin/git-credential-manager.exe ]]
 }
 
 @test "apply: an existing credential helper stays" {
