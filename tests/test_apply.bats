@@ -141,6 +141,15 @@ RUN
     [ "$(status_of helm)" = unknown ]
 }
 
+@test "apply: a mise tool that does not run is explained by the error of mise, not by its closing hint" {
+    setup_apply
+    make_stub helm 'printf "%s\n" "mise ERROR \"helm\" could not start" "mise ERROR Version: 2026.12.21" "mise ERROR Run with --verbose"; exit 1'
+    apply --items helm --check --events
+    [ "$(status_of helm)" = unknown ]
+    [[ "$output" == *"could not start"* ]]
+    [[ "$output" != *"Run with --verbose"* ]]
+}
+
 @test "apply: a command from a dependency does not stand for the package" {
     setup_apply
     make_stub ansible 'exit 0'

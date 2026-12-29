@@ -24,6 +24,7 @@ GIT_USER_NAME=""
 GIT_USER_EMAIL=""
 WSL_MODE=auto
 RUN_STAMP="$(date +%Y%m%d%H%M%S)"   # one backup folder per run
+MISE_BIN=""                 # set by find_mise
 
 # Tests replace these.
 FOREIGN_ROOT="${BOOTSTRAP_FOREIGN_ROOT:-/mnt/}"
@@ -209,7 +210,7 @@ user_run() (
     cd / || exit 1
     export HOME="$TARGET_HOME" USER="$TARGET_USER" LOGNAME="$TARGET_USER" SHELL=/bin/bash PATH="$USER_PATH" \
         LANG=C.UTF-8 TERM=dumb NO_COLOR=1 MISE_YES=1 GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -oBatchMode=yes" \
-        PROBE_TMP TMPDIR="$PROBE_TMP" RUN_STAMP MISE_BIN="${MISE_BIN:-}"
+        PROBE_TMP TMPDIR="$PROBE_TMP" RUN_STAMP MISE_BIN
     exec "${switch[@]}" "$@"
 )
 
@@ -330,7 +331,7 @@ probe_item() { # <id> [prove]
     if [ "$ORIGIN" != package ] || [ "$prove" = prove ]; then
         output="$(probe_run "$FOUND" "${args[@]}")" || {
             [ "$prove" != prove ] || while IFS= read -r line; do say "    $line"; done <<< "$output"
-            PROBLEM="$FOUND is there, but it does not run: $(printf '%s\n' "$output" | grep -av '^\s*$' | tail -1 | cut -c1-200)"
+            PROBLEM="$FOUND is there, but it does not run: $(printf '%s\n' "$output" | grep -avE '^\s*$|mise ERROR (Version:|Run with)' | tail -1 | cut -c1-200)"
             return 0
         }
         [ -n "$VERSION" ] || VERSION="$(printf '%s\n' "$output" | first_version)"
