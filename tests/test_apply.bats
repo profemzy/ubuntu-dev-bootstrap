@@ -408,6 +408,19 @@ fake_windows() {
     [ "$(status_of git-credentials)" = already-present ]
 }
 
+@test "apply: Git uses the current Credential Manager, not the stand-in in the old folder" {
+    need_git
+    setup_apply
+    fake_windows
+    root="${GCM_FOLDER%/mingw64/bin}"
+    [ "$root" != "$GCM_FOLDER" ]
+    mkdir -p "$root/ucrt64/bin"
+    cp "$GCM_FOLDER/git-credential-manager.exe" "$root/ucrt64/bin/"
+    apply --items git-credentials --events
+    [ "$(status_of git-credentials)" = installed ]
+    [[ "$(git config --global --get credential.helper)" == */ucrt64/bin/git-credential-manager.exe ]]
+}
+
 @test "apply: an existing credential helper stays" {
     need_git
     setup_apply

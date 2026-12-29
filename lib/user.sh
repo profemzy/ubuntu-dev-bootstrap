@@ -376,7 +376,7 @@ UNIT
             ;;
     esac
     # Written last: it is what makes the link count as installed.
-    note "Needs mirrored networking in .wslconfig and remote debugging turned on in Chrome (chrome://inspect/#remote-debugging)"
+    note "Works while a WSL window is open. Needs mirrored networking in .wslconfig and remote debugging turned on in Chrome (chrome://inspect/#remote-debugging)"
 }
 
 "$@"

@@ -286,8 +286,10 @@ windows_credential_manager() {
     folders+=("$windows/Program Files/Git" "$windows/Program Files (x86)/Git Credential Manager")
     for folder in "${folders[@]}"; do
         [ -d "$folder" ] || continue
-        # The place inside that folder depends on the version and the processor.
-        GCM="$(find "$folder" -maxdepth 4 -type f \( -name git-credential-manager.exe -o -name git-credential-manager-core.exe \) 2>/dev/null | sort | head -1)"
+        # The place inside that folder depends on the version and the processor. Since version 2.56, Git for Windows
+        # keeps only a stand-in under mingw64, so that one comes last.
+        GCM="$(find "$folder" -maxdepth 4 -type f \( -name git-credential-manager.exe -o -name git-credential-manager-core.exe \) 2>/dev/null | sort \
+            | awk '!/\/mingw(32|64)\// { print; found = 1; exit } old == "" { old = $0 } END { if (!found && old != "") print old }')"
         [ -z "$GCM" ] || return 0
     done
     PROBLEM="Git for Windows, with its Credential Manager, was not found on this PC"
