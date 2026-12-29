@@ -101,6 +101,12 @@ print_manual_instructions() {
     log_info "Shell change instructions provided. Please run manually."
 }
 
+# Without this, Zsh would not find the tools that were installed with mise.
+if [ -e /etc/profile.d/ubuntu-dev-bootstrap.sh ]; then
+    lib="$(dirname "${BASH_SOURCE[0]}")/lib"
+    bash -c "$(cat "$lib/backup.sh" "$lib/user.sh")" bash zsh_startup || log_warning "Could not prepare ~/.zshrc"
+fi
+
 # Interactive mode
 if [ "$INTERACTIVE" = true ]; then
     if [ ! -t 0 ] && ! tty_available; then
@@ -135,7 +141,7 @@ if [ "$INTERACTIVE" = true ]; then
         echo ""
 
         # Verify the change was applied
-        if getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7 | grep -q "zsh"; then
+        if [[ "$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7)" == *zsh* ]]; then
             log_success "Shell change confirmed in account database"
         else
             log_warning "Shell change may not have taken effect. Please verify manually."

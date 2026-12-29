@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    # Tools and their sources change without us: look every Monday.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scripts:
+    name: Lint and tests (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, ubuntu-26.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bats shellcheck jq gnupg
+      - name: shellcheck
+        run: shellcheck *.sh lib/*.sh lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools tests/*.sh
+      - name: bats
+        run: bats tests/
+
+  install:
+    name: Install (${{ matrix.release }}, ${{ matrix.runner == 'ubuntu-26.04' && 'x64' || 'arm64' }}, part ${{ matrix.part }})
+    # The runner has many tools already, so this happens in a bare Ubuntu.
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:${{ matrix.release }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create a normal user
+        run: useradd --create-home --shell /bin/bash tester
+      - name: Install every item of this part, twice
+        env:
+          # Only raises the limit for reading public release information.
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: bash tests/real-install.sh ${{ matrix.part }} 6
+
+  docker:
+    name: Docker with systemd (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, ubuntu-26.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Remove the Docker of the runner
+        run: |
+          mapfile -t packages < <(dpkg-query -W -f '${Package}\n' 'docker*' 'containerd*' 'moby*' 2>/dev/null)
+          [ ${#packages[@]} -eq 0 ] || sudo apt-get purge -y -q "${packages[@]}"
+          sudo rm -rf /usr/libexec/docker /usr/local/lib/docker
+          sudo useradd --create-home --shell /bin/bash tester
+      - name: Install Docker, twice
+        run: sudo --preserve-env=CI bash tests/real-install.sh docker-engine,docker-cli,docker-compose,docker-buildx
+      - name: Use Docker as the normal user
+        run: |
+          systemctl is-active docker
+          sudo -u tester docker run --rm hello-world
+          sudo -u tester docker compose version
+
+  profile:
+    name: Profile ${{ matrix.profile }} (${{ matrix.release }})
+    runs-on: ubuntu-26.04
+    container: ubuntu:${{ matrix.release }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+        profile: [minimal, frontend, devops, full]
+    steps:
+      - name: Prepare a normal user with sudo
+        run: |
+          apt-get update -q
+          apt-get install -y -q git sudo ca-certificates
+          useradd --create-home --shell /bin/bash tester
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the profile, twice
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          cp -r . /home/tester/bootstrap
+          chown -R tester: /home/tester/bootstrap
+          install_profile() {
+            sudo -u tester --preserve-env=MISE_GITHUB_TOKEN -i env MISE_GITHUB_TOKEN="$MISE_GITHUB_TOKEN" \
+              bash bootstrap/install-all.sh --profile "$PROFILE" --non-interactive --no-wsl
+          }
+          # There is no systemd in a container, so Docker cannot start here. The job "docker" covers it.
+          install_profile
+          install_profile | tee /tmp/second
+          # Without a terminal, set-shell.sh only prints instructions, so it comes back every time.
+          ! grep 'installed successfully' /tmp/second | grep -v 'Set default shell'

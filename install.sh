@@ -50,6 +50,9 @@ log_error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 log_warning() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_step() { echo -e "${CYAN}[$1]${NC} $2"; }
 
+# An address can hold a password, which does not belong on the screen.
+hide_password() { sed -E 's#(://)[^/@]*@#\1***@#' <<< "$1"; }
+
 # Cleanup function
 cleanup() {
     local exit_code=$?
@@ -293,7 +296,7 @@ prompt_dotfiles() {
 
     if [[ -n "$custom_url" ]]; then
         DOTFILES_URL="$custom_url"
-        log_info "Using custom dotfiles: $DOTFILES_URL"
+        log_info "Using custom dotfiles: $(hide_password "$DOTFILES_URL")"
     else
         log_info "Using default dotfiles: $DOTFILES_URL"
     fi
@@ -503,7 +506,7 @@ main() {
         if [ "$DOTFILES_SET" = false ]; then
             prompt_dotfiles
         else
-            log_info "Dotfiles: $DOTFILES_URL"
+            log_info "Dotfiles: $(hide_password "$DOTFILES_URL")"
         fi
         if [ "$WSL_SET" = false ]; then
             prompt_wsl
@@ -515,7 +518,7 @@ main() {
             WSL_MODE=true
         fi
         log_info "Profile: $PROFILE"
-        log_info "Dotfiles: $DOTFILES_URL"
+        log_info "Dotfiles: $(hide_password "$DOTFILES_URL")"
         if [ "$WSL_MODE" = true ]; then
             if [ "$WSL_SET" = true ]; then
                 log_info "WSL mode: enabled"
