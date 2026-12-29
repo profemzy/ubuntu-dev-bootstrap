@@ -142,7 +142,7 @@ AVAILABLE COMPONENTS (for --skip):
 ### Shell & Tools
 - **Zsh** - Z shell with modern features
 - **tmux** - Terminal multiplexer
-- **starship** - Cross-shell prompt
+- **starship** - Cross-shell prompt, started from your `.bashrc` and `.zshrc` like zoxide, fzf and direnv
 - **zoxide** - Smart directory jumper
 - **fzf** - Fuzzy finder
 - **nerd fonts** - JetBrains Mono Nerd Font
@@ -181,7 +181,7 @@ AVAILABLE COMPONENTS (for --skip):
 
 **Cloud & Git CLIs:**
 - **aws-cli** (v2) - Amazon Web Services
-- **gcloud** - Google Cloud Platform
+- **gcloud** - Google Cloud Platform, with the sign-in for GKE clusters that `kubectl` needs
 - **azure-cli** - Microsoft Azure
 - **gh** - GitHub CLI
 - **glab** - GitLab CLI
@@ -428,7 +428,7 @@ Test suite using bats-core:
 ```bash
 sudo apt install bats jq shellcheck
 
-shellcheck *.sh lib/*.sh lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools
+shellcheck *.sh lib/*.sh lib/assets/code lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools
 bats tests/
 ```
 

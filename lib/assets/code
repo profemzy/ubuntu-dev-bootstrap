@@ -1,0 +1,16 @@
+# shellcheck shell=bash disable=SC2154
+# In a terminal of VS Code, its own command opens things in that same window.
+if [ -n "${VSCODE_IPC_HOOK_CLI:-}" ]; then
+    self="$(realpath "$0")"
+    IFS=:
+    for folder in $PATH; do
+        if [ -x "$folder/code" ] && [ "$(realpath "$folder/code")" != "$self" ]; then exec "$folder/code" "$@"; fi
+    done
+    unset IFS
+fi
+
+if [ ! -f "$windows" ]; then
+    echo "VS Code is no longer at $windows. Run the setup again to find it." >&2
+    exit 1
+fi
+exec "$windows" "$@"
