@@ -91,7 +91,7 @@ load 'test_helper'
 
 @test "wsl: install-shell-tools.sh --wsl prints Windows Terminal font tip" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
@@ -106,7 +106,7 @@ load 'test_helper'
 
 @test "wsl: install-shell-tools.sh --no-wsl omits Windows Terminal font tip even on WSL" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
@@ -133,49 +133,27 @@ EOF
     [[ "$output" =~ "Docker Desktop WSL integration" ]]
 }
 
-@test "wsl: install-docker.sh --wsl falls back to service when systemd is inactive" {
+@test "wsl: Docker starts with service when systemd is inactive" {
     setup_isolated_env
-    # Build minimal PATH without any real docker binary so install-docker.sh runs the install path
-    make_stub apt 'exit 0'
-    make_stub curl 'echo "fake-key"'
-    make_stub gpg 'cat >/dev/null'
-    make_stub dpkg 'echo "amd64"'
-    make_stub tee 'cat >/dev/null'
-    make_stub install 'exit 0'
-    make_stub chmod 'exit 0'
-    make_stub rm 'exit 0'
-    make_stub usermod 'exit 0'
-    make_stub systemctl 'echo "ERROR: systemctl should not be called" >&2; exit 99'
+    make_stub systemctl 'exit 99'
     make_stub service 'exit 0'
-    make_stub sudo '
-if [ "$1" = "apt" ] && [ "$2" = "install" ]; then
-    # Simulate docker binary appearing after docker-ce install
-    for arg in "$@"; do
-        if [ "$arg" = "docker-ce" ]; then
-            cat > "'"$TEST_BIN"'/docker" <<DOCKER_EOF
-#!/bin/sh
-echo "Docker version 28.0.0"
-DOCKER_EOF
-            /bin/chmod +x "'"$TEST_BIN"'/docker"
-        fi
-    done
-fi
-"$@"
-'
+    make_stub usermod 'exit 0'
+    make_stub sudo '"$@"'
 
-    # Ensure no system docker shadows our test
-    clean_path="$TEST_BIN:/usr/bin:/bin"
-    if [ -x /usr/bin/docker ] || [ -x /bin/docker ]; then
-        skip "system docker present in /usr/bin or /bin"
-    fi
+    run env SYSTEMD_RUN_DIR="$TEST_TMPDIR/no-systemd" bash -c '
+        . lib/core.sh
+        set_user "$(id -un)"
+        TMP="$HOME"
+        add_repository() { :; }
+        apt_update() { :; }
+        apt_install() { echo "packages: $*"; }
+        install_docker_engine'
 
-    run env PATH="$clean_path" SYSTEMD_RUN_DIR="$TEST_TMPDIR/no-systemd" \
-        WSL_DISTRO_NAME= WSL_INTEROP= WSL_PROC_VERSION_FILE=/dev/null \
-        ./install-docker.sh --wsl
     [ "$status" -eq 0 ]
+    [[ "$output" == *"packages: docker-ce "* ]]
+    [[ "$output" == *"systemd is off"* ]]
     assert_call_logged "service docker start"
     ! assert_call_logged "systemctl"
-    [[ "$output" =~ "wsl --shutdown" ]]
 }
 
 @test "wsl: install-all.sh interactive prompt allows opting out when WSL is detected" {
@@ -268,7 +246,7 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
 
 @test "wsl: install-shell-tools.sh --wsl installs xdg-open and chrome devtools sync helpers idempotently" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
@@ -297,7 +275,7 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
 
 @test "wsl: install-shell-tools.sh --no-wsl does not install xdg-open or chrome devtools sync helpers" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
@@ -314,7 +292,7 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
 
 @test "wsl: generated xdg-open helper forwards OAuth URL safely via WSLENV to powershell.exe" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
@@ -341,11 +319,16 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
 
 @test "wsl: wsl-sync-chrome-devtools copies regular file, replaces symlinks, and cleans stale target" {
     setup_isolated_env
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'
-    make_stub systemctl 'exit 0'
+    make_stub systemctl '
+if [ "${2:-}" = enable ]; then
+    units="$HOME/.config/systemd/user"
+    mkdir -p "$units/default.target.wants"
+    ln -sf "$units/wsl-chrome-devtools-sync.service" "$units/default.target.wants/"
+fi'
 
     clean_path="$TEST_BIN:/usr/bin:/bin"
     if [ -x /usr/bin/xdg-open ] || [ -x /bin/xdg-open ]; then
@@ -392,7 +375,7 @@ raise SystemExit(os.waitstatus_to_exitcode(status))
     setup_isolated_env
     make_stub git 'exit 0'
     make_stub apt 'exit 0'
-    make_stub fc-list 'echo "JetBrainsMono Nerd Font:style=Regular"'
+    make_stub fc-list 'echo "/usr/share/fonts/JetBrainsMonoNerdFont-Regular.ttf: JetBrainsMono Nerd Font:style=Regular"'
     make_stub starship 'echo "starship 1.0.0"'
     make_stub zoxide 'echo "zoxide 0.9.0"'
     make_stub fzf 'exit 0'

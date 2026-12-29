@@ -29,6 +29,8 @@ setup_isolated_env() {
     export TEST_BIN
     export TEST_LOG
     export PATH="$TEST_BIN:$PATH"
+    # The tests must not depend on how full this computer is.
+    export BOOTSTRAP_MIN_FREE_MB=0
 }
 
 make_stub() {
@@ -42,6 +44,25 @@ printf '%s\n' "\$0 \$*" >> "$TEST_LOG"
 $body
 EOF
     chmod +x "$TEST_BIN/$name"
+}
+
+# git and stow that do what the installer checks afterwards: a remote address, and links.
+# make_dotfiles_stubs <package>...: what the cloned repository contains.
+make_dotfiles_stubs() {
+    make_stub git '
+if [ "$1" = clone ]; then
+    for package in '"$*"'; do mkdir -p "$3/$package"; done
+    mkdir -p "$3/.git"
+    echo "$2" > "$3/.git/address"
+elif [ "$1" = -C ] && [ "$3 $4" = "remote get-url" ]; then
+    cat "$2/.git/address"
+fi'
+    make_stub stow '
+case "${2:-}" in
+    zshrc) ln -sfn "$PWD/zshrc/.zshrc" "$HOME/.zshrc" ;;
+    nvim) ln -sfn "$PWD/nvim/.config/nvim" "$HOME/.config/nvim" ;;
+    starship) ln -sfn "$PWD/starship/.config/starship.toml" "$HOME/.config/starship.toml" ;;
+esac'
 }
 
 assert_call_logged() {

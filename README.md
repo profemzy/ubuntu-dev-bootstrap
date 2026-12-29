@@ -10,7 +10,7 @@ This repository contains automated setup scripts to configure an Ubuntu system w
 - Ubuntu 24.04 LTS (Noble Numbat)
 - Ubuntu 26.04 LTS and future versions
 - Pop!_OS 24.04+ (Ubuntu derivative)
-- WSL2 (Ubuntu on Windows) — optional WSL mode (auto-detected or selected interactively)
+- WSL2 (Ubuntu on Windows) - optional WSL mode (auto-detected or selected interactively)
 
 ## Quick Start
 
@@ -153,8 +153,8 @@ AVAILABLE COMPONENTS (for --skip):
 ### Development Languages
 - **Node.js** (v25) - JavaScript/TypeScript runtime (prefix-pinned)
 - **Ruby** (v3.4) - Ruby programming language (prefix-pinned)
-- **Rust** - Via rustup
-- **Go** - Latest from official source
+- **Rust** - Via Ubuntu's rustup package
+- **Go** - Latest stable
 - **uv** - Python package manager
 
 ### Container Runtime
@@ -164,7 +164,7 @@ AVAILABLE COMPONENTS (for --skip):
 ### DevOps Tools
 
 **Kubernetes:**
-- **kubectl** - Kubernetes CLI (latest stable minor release from `pkgs.k8s.io`)
+- **kubectl** - Kubernetes CLI (latest stable)
 - **kubectx** - Context switcher
 - **kubens** - Namespace switcher
 - **helm** - Package manager
@@ -364,7 +364,31 @@ Install components separately:
 ./set-shell.sh                # Set Zsh as default
 ```
 
+## Single Items
+
+`apply.sh` installs, updates or checks single tools instead of a profile:
+
+```bash
+./apply.sh --list                          # Every known item
+./apply.sh --items kubectl,helm,jq         # Install
+./apply.sh --items kubectl,helm --check    # What is there?
+./apply.sh --items kubectl,helm --update   # Update
+```
+
+An app can drive it too, see [docs/INTERFACE.md](docs/INTERFACE.md).
+To add a tool, add a line to `lib/items.conf`.
+
 ## Troubleshooting
+
+### A run was interrupted
+
+Run the same command again.
+It finishes what was cut off and skips what is there.
+
+### Behind a company proxy that inspects traffic
+
+Downloads fail until Ubuntu trusts the certificate of your company.
+Copy it to `/usr/local/share/ca-certificates/` with the extension `.crt`, then run `sudo update-ca-certificates`.
 
 ### mise: "missing: ruby@3.4" or "missing: node@..."
 
@@ -383,9 +407,10 @@ groups  # Should include 'docker'
 
 ### Dotfiles: Clone fails
 
-For HTTPS authentication with private repos, use a credential helper or personal access token:
+For HTTPS authentication with private repos, sign in with `gh auth login`.
+In WSL you can also use the credential manager of Git for Windows:
 ```bash
-git config --global credential.helper store
+./apply.sh --items git-credentials
 ```
 
 ### kubectl: "connection refused"
@@ -401,14 +426,14 @@ kubectl config get-contexts
 Test suite using bats-core:
 
 ```bash
-# Install bats-core
-git clone https://github.com/bats-core/bats-core.git /tmp/bats-core
-cd /tmp/bats-core && ./install.sh ~/.local
+sudo apt install bats jq shellcheck
 
-# Run tests
-cd ubuntu-dev-bootstrap
+shellcheck *.sh lib/*.sh lib/assets/xdg-open lib/assets/wsl-sync-chrome-devtools
 bats tests/
 ```
+
+The tests install nothing.
+Real installs of every item run in GitHub Actions, on every pull request and once a week.
 
 ## File Structure
 
@@ -416,76 +441,36 @@ bats tests/
 ubuntu-dev-bootstrap/
 ├── install.sh              # Bootstrap entry point (curl one-liner)
 ├── install-all.sh          # Main orchestrator with profiles
-├── install-zsh.sh          # Zsh installation
-├── install-shell-tools.sh  # starship, zoxide, fzf, fonts
-├── install-mise.sh         # mise version manager
-├── install-nodejs.sh       # Node.js via mise
-├── install-ruby.sh         # Ruby via mise
-├── install-docker.sh       # Docker CE + compose
-├── install-stow.sh         # GNU stow
-├── install-dotfiles.sh     # Dotfiles clone and apply
-├── install-tmux.sh         # Tmux terminal multiplexer
-├── install-devops-tools.sh # DevOps tooling
-├── install-fastfetch.sh    # Fastfetch
-├── install-uv.sh           # Python uv
-├── install-rust.sh         # Rust via rustup
-├── install-golang.sh       # Go
+├── install-*.sh            # One script per component
 ├── configure-zed.sh        # Zed GPU config
-├── install-lazygit.sh      # Lazygit terminal UI for Git
-├── install-lazydocker.sh   # Lazydocker terminal UI for Docker
-├── install-lazyvim.sh      # LazyVim Neovim distribution
-├── install-claude-code.sh  # Claude Code CLI
-├── install-agy.sh          # Google Antigravity CLI (agy)
 ├── set-shell.sh            # Set default shell
-├── tests/                  # Test suite
-│   ├── test_helper.bash
-│   ├── test_bootstrap.bats
-│   ├── test_profiles.bats
-│   ├── test_dotfiles.bats
-│   ├── test_idempotence.bats
-│   └── test_wsl.bats
-├── README.md
-├── CHANGELOG.md
-└── LICENSE
+├── apply.sh                # Single items, for use by other programs
+├── lib/
+│   ├── items.conf          # Every item: what it is and where it comes from
+│   ├── repos.conf          # apt repositories and the fingerprints of their keys
+│   ├── core.sh             # Check, install, verify and report
+│   ├── custom.sh           # Items that need more than a line in items.conf
+│   ├── user.sh             # Everything that touches the home folder
+│   ├── backup.sh           # The lines that name a backup or a new file
+│   └── component.sh        # Start of every install-*.sh
+├── docs/INTERFACE.md       # How to call apply.sh
+└── tests/                  # bats tests
 ```
 
-## Version Information
+## Where Tools Come From
 
-All tools install latest stable versions:
+Nothing is piped from the internet into a shell, and nothing is installed without a check.
 
-| Tool | Source | Version |
-|------|--------|---------|
-| tmux | apt | Latest stable |
-| kubectl | pkgs.k8s.io (auto-detected minor) | Latest stable |
-| Node.js | mise | 25.x.x (prefix-pinned) |
-| Ruby | mise | 3.4.x (prefix-pinned) |
-| Docker CE | Official repo | Latest stable |
-| helm | helm.sh | Latest |
-| terraform | HashiCorp repo | Latest |
-| k9s | GitHub releases | Latest |
-| aws-cli | awscli.amazonaws.com | v2 latest |
-| gcloud | cloud.google.com | Latest |
-| azure-cli | packages.microsoft.com | Latest |
-| LazyVim | GitHub releases | Latest Neovim + LazyVim starter |
-| Lazygit | GitHub releases | Latest |
-| Lazydocker | GitHub releases | Latest |
-| glab | GitLab releases | Latest `.deb` |
-| Claude Code | claude.ai | Latest native installer |
-| Antigravity CLI (`agy`) | antigravity.google | Latest native installer |
+| Source | Used for | How it is checked |
+|--------|----------|-------------------|
+| Ubuntu | tmux, stow, zsh, ansible, httpie and others | Signed package lists |
+| Official apt repositories | mise, Docker, Azure CLI, Google Cloud CLI, 1Password CLI, Claude Code, and Trippy where Ubuntu has no package for it | Signed, with the key pinned by fingerprint in `lib/repos.conf` |
+| [mise](https://mise.jdx.dev/) | Most other tools | Signature, published checksum, or the digest that the release host recorded |
+| Amazon | aws-cli and its Session Manager plugin | Amazon's signature, with the key pinned in `lib/keys` |
 
-## Installation Sources
-
-| Tool | Documentation |
-|------|---------------|
-| Docker | [docs.docker.com](https://docs.docker.com/engine/install/ubuntu/) |
-| kubectl | [kubernetes.io](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) |
-| Terraform | [hashicorp.com](https://developer.hashicorp.com/terraform/cli/install/apt) |
-| AWS CLI | [aws.amazon.com](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) |
-| gcloud | [cloud.google.com](https://cloud.google.com/sdk/docs/install) |
-| Azure CLI | [microsoft.com](https://learn.microsoft.com/cli/azure/install-azure-cli-linux) |
-| GitHub CLI | [github.com](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
-| Helm | [helm.sh](https://helm.sh/docs/intro/install/) |
-| mise | [mise.jdx.dev](https://mise.jdx.dev/installing-mise.html) |
+A tool without any of these is refused.
+`mise upgrade` updates what mise installed, and `sudo apt upgrade` updates the rest.
+Node.js is pinned to 25.x and Ruby to 3.4.x in the standalone profiles.
 
 ## License
 

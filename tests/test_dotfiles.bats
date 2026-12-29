@@ -19,13 +19,7 @@ load 'test_helper'
 
 @test "dotfiles: default URL is used for clone" {
     setup_isolated_env
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "clone" ]; then
-    mkdir -p "$3/.git" "$3/zshrc" "$3/nvim" "$3/starship"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc nvim starship
 
     run ./install-dotfiles.sh
 
@@ -35,13 +29,7 @@ exit 0'
 
 @test "dotfiles: custom URL is used for clone" {
     setup_isolated_env
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "clone" ]; then
-    mkdir -p "$3/.git" "$3/zshrc" "$3/nvim" "$3/starship"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc nvim starship
 
     run ./install-dotfiles.sh --dotfiles-url https://example.com/test.git
 
@@ -57,17 +45,10 @@ exit 0'
 
 @test "dotfiles: existing repo with matching remote skips clone" {
     setup_isolated_env
+    make_dotfiles_stubs zshrc nvim starship
     mkdir -p "$HOME/dotfiles/.git" "$HOME/dotfiles/zshrc" "$HOME/dotfiles/nvim" "$HOME/dotfiles/starship"
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "-C" ] && [ "$3" = "remote" ] && [ "$4" = "get-url" ]; then
-    echo "https://github.com/profemzy/dotfiles.git"
-    exit 0
-fi
-if [ "$1" = "clone" ]; then
-    exit 99
-fi
-exit 0'
+    # The same repository, written in another way.
+    echo "git@github.com:profemzy/dotfiles.git" > "$HOME/dotfiles/.git/address"
 
     run ./install-dotfiles.sh
 
@@ -76,21 +57,45 @@ exit 0'
     ! assert_call_logged "git clone"
 }
 
-@test "dotfiles: existing repo with different remote updates remote URL" {
+@test "dotfiles: another address replaces the old checkout, which is kept as a backup" {
+    command -v git &>/dev/null || skip "git not available"
     setup_isolated_env
-    mkdir -p "$HOME/dotfiles/.git" "$HOME/dotfiles/zshrc" "$HOME/dotfiles/nvim" "$HOME/dotfiles/starship"
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "-C" ] && [ "$3" = "remote" ] && [ "$4" = "get-url" ]; then
-    echo "https://example.com/old.git"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc
+    rm "$TEST_BIN/git"
+    for name in old new; do
+        mkdir -p "$TEST_TMPDIR/$name/zshrc"
+        echo "# $name" > "$TEST_TMPDIR/$name/zshrc/.zshrc"
+        git -C "$TEST_TMPDIR/$name" init -q
+        git -C "$TEST_TMPDIR/$name" add .
+        git -C "$TEST_TMPDIR/$name" -c user.name=t -c user.email=t@example.com commit -q -m "$name"
+    done
 
-    run ./install-dotfiles.sh --dotfiles-url https://example.com/new.git
-
+    run ./install-dotfiles.sh --dotfiles-url "file://$TEST_TMPDIR/old"
     [ "$status" -eq 0 ]
-    assert_call_logged "git -C $HOME/dotfiles remote set-url origin https://example.com/new.git"
+    [ "$(cat "$HOME/.zshrc")" = "# old" ]
+
+    run ./install-dotfiles.sh --dotfiles-url "file://$TEST_TMPDIR/new"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/.zshrc")" = "# new" ]
+    [ "$(cat "$HOME"/dotfiles.pre-dotfiles.*/zshrc/.zshrc)" = "# old" ]
+}
+
+@test "dotfiles: Neovim plugins survive, both the first time and when run again" {
+    setup_isolated_env
+    make_dotfiles_stubs nvim
+    mkdir -p "$HOME/.config/nvim" "$HOME/.local/share/nvim"
+    echo mine > "$HOME/.local/share/nvim/plugin"
+
+    run ./install-dotfiles.sh
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME"/.local/share/nvim.pre-dotfiles.*/plugin)" = mine ]
+
+    mkdir -p "$HOME/.local/share/nvim"
+    echo new > "$HOME/.local/share/nvim/plugin"
+    rm "$HOME/.zprofile"   # so that the item is applied again
+    run ./install-dotfiles.sh
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/.local/share/nvim/plugin")" = new ]
 }
 
 @test "dotfiles: reports helpful error on clone failure" {
@@ -113,13 +118,7 @@ exit 0'
     setup_isolated_env
     mkdir -p "$HOME/dotfiles"
     echo "preserve me" > "$HOME/dotfiles/stale-file"
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "clone" ]; then
-    mkdir -p "$3/.git" "$3/zshrc" "$3/nvim" "$3/starship"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc nvim starship
 
     run ./install-dotfiles.sh
 
@@ -137,13 +136,7 @@ exit 0'
     mkdir -p "$HOME/.config/nvim" "$HOME/.local/share/nvim/lazy"
     echo "-- LazyVim config" > "$HOME/.config/nvim/init.lua"
     touch "$HOME/.local/share/nvim/lazy/marker"
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "clone" ]; then
-    mkdir -p "$3/.git" "$3/zshrc"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc
 
     run ./install-dotfiles.sh
 
@@ -160,13 +153,7 @@ exit 0'
     mkdir -p "$HOME/.config/nvim"
     echo "-- old nvim" > "$HOME/.config/nvim/init.lua"
     echo "# old starship" > "$HOME/.config/starship.toml"
-    make_stub stow 'exit 0'
-    make_stub git '
-if [ "$1" = "clone" ]; then
-    mkdir -p "$3/.git" "$3/zshrc" "$3/nvim" "$3/starship"
-    exit 0
-fi
-exit 0'
+    make_dotfiles_stubs zshrc nvim starship
 
     run ./install-dotfiles.sh
 

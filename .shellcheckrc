@@ -1,0 +1,5 @@
+# "a && b || fail" is used on purpose: fail must also run when b fails.
+disable=SC2015
+external-sources=true
+source-path=SCRIPTDIR
+source-path=SCRIPTDIR/..

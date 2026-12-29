@@ -279,9 +279,21 @@ log_dry_run() {
     echo -e "${YELLOW}[DRY-RUN]${NC} $1"
 }
 
-# Function to check if a command exists
+# An address can hold a password, which does not belong on the screen.
+hide_password() { sed -E 's#(://)[^/@]*@#\1***@#' <<< "$1"; }
+
+# Function to check if a command exists. WSL also shows the programs of Windows, below /mnt, and those do not count.
+# Docker Desktop is the exception: its integration puts a real Linux docker there.
 command_exists() {
-    command -v "$1" &>/dev/null
+    local folder real
+    local -a folders=()
+    IFS=: read -ra folders <<< "$PATH"
+    for folder in "${folders[@]}"; do
+        [ -f "$folder/$1" ] && [ -x "$folder/$1" ] || continue
+        real="$(readlink -f "$folder/$1")"
+        if [[ "$real" != "${BOOTSTRAP_FOREIGN_ROOT:-/mnt/}"* ]] || [[ "$real" == *docker-desktop* ]]; then return 0; fi
+    done
+    return 1
 }
 
 # Check if running inside Windows Subsystem for Linux (WSL)
@@ -325,8 +337,22 @@ resolve_wsl_mode() {
     fi
 }
 
+# Without a toolchain, the rustc of rustup exists but does nothing. Where rustup has no settings yet, it would write
+# them, so then it gets a temporary folder.
+rust_installed() {
+    local folder="${RUSTUP_HOME:-$HOME/.rustup}" temporary="" status=0
+    command_exists rustc || return 1
+    if [ ! -f "$folder/settings.toml" ]; then
+        temporary="$(mktemp -d)" || return 1
+        folder="$temporary"
+    fi
+    RUSTUP_HOME="$folder" rustc --version &>/dev/null || status=1
+    [ -z "$temporary" ] || rm -rf -- "$temporary"
+    return "$status"
+}
+
 font_installed() {
-    command_exists fc-list && grep -Eiq 'JetBrainsMono.*Nerd|Nerd.*JetBrainsMono' < <(fc-list 2>/dev/null)
+    command_exists fc-list && grep -Eq '/JetBrains ?Mono(NerdFont-Regular| Regular Nerd Font Complete)\.' < <(fc-list 2>/dev/null)
 }
 
 dotfiles_applied() {
@@ -413,7 +439,7 @@ run_if_needed() {
         local display_cmd="./${script}"
         if [[ "$script" == "install-dotfiles.sh" ]]; then
             cmd+=("--dotfiles-url" "$DOTFILES_URL")
-            display_cmd="$display_cmd --dotfiles-url $DOTFILES_URL"
+            display_cmd="$display_cmd --dotfiles-url $(hide_password "$DOTFILES_URL")"
         elif [[ "$script" == "set-shell.sh" && "$NON_INTERACTIVE" == true ]]; then
             cmd+=("--non-interactive")
             display_cmd="$display_cmd --non-interactive"
@@ -463,7 +489,7 @@ main() {
     echo "==================================="
     echo ""
     echo -e "${CYAN}Profile: $PROFILE${NC}"
-    echo -e "${CYAN}Dotfiles: $DOTFILES_URL${NC}"
+    echo -e "${CYAN}Dotfiles: $(hide_password "$DOTFILES_URL")${NC}"
     if [ "$WSL_MODE" = true ]; then
         if [ "$WSL_SET" = true ]; then
             echo -e "${CYAN}WSL mode: enabled${NC}"
@@ -504,7 +530,7 @@ main() {
 
     run_if_needed "install-uv.sh" "command_exists uv" "4/21" "Python uv" "uv"
 
-    run_if_needed "install-rust.sh" "command_exists rustc" "5/21" "Rust" "rust"
+    run_if_needed "install-rust.sh" "rust_installed" "5/21" "Rust" "rust"
 
     run_if_needed "install-golang.sh" "command_exists go" "6/21" "Go" "golang"
 

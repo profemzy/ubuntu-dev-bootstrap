@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# WSL xdg-open wrapper - opens URLs and files in the Windows host browser/handler
+set -euo pipefail
+
+if [ $# -lt 1 ]; then
+    echo "Usage: xdg-open <url-or-file>" >&2
+    exit 1
+fi
+
+target="$1"
+
+# Convert existing local Linux paths to Windows paths when wslpath is available
+if [[ "$target" != *"://"* ]] && [ -e "$target" ] && command -v wslpath &>/dev/null; then
+    target="$(wslpath -w "$target")"
+fi
+
+if command -v wslview &>/dev/null; then
+    exec wslview "$target"
+fi
+
+# Prefer PowerShell Start-Process via WSLENV (/w: WSL -> Win32) to safely preserve &, ?, =, quotes, and long OAuth URLs
+ps_bin=""
+if command -v powershell.exe &>/dev/null; then
+    ps_bin="powershell.exe"
+elif [ -x /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ]; then
+    ps_bin="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+fi
+
+if [ -n "$ps_bin" ]; then
+    # shellcheck disable=SC2016  # PowerShell reads this variable, not Bash
+    WSL_OPEN_TARGET="$target" WSLENV="${WSLENV:+${WSLENV}:}WSL_OPEN_TARGET/w" \
+        "$ps_bin" -NoProfile -NonInteractive -InputFormat None \
+        -Command 'Start-Process -FilePath $env:WSL_OPEN_TARGET' </dev/null
+    exit $?
+fi
+
+# Fallback to explorer.exe (returns exit code 1 even on success)
+explorer_bin=""
+if command -v explorer.exe &>/dev/null; then
+    explorer_bin="explorer.exe"
+elif [ -x /mnt/c/Windows/explorer.exe ]; then
+    explorer_bin="/mnt/c/Windows/explorer.exe"
+fi
+
+if [ -n "$explorer_bin" ]; then
+    "$explorer_bin" "$target" </dev/null || true
+    exit 0
+fi
+
+echo "xdg-open (WSL): could not find wslview, powershell.exe, or explorer.exe" >&2
+exit 1
